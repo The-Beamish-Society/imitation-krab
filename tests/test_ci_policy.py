@@ -1,93 +1,144 @@
+"""What CI and a release run, word for word.
+
+Weakening any of it has to be done here as well, on purpose. The shared workflow's own
+wiring is tested where it lives, in The-Beamish-Society/.github.
+"""
+
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 import unittest
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+PIN = re.compile(r"(@)[0-9a-f]{40}(  # v)\d+\.\d+\.\d+$", re.MULTILINE)
+
+CI = """\
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: The-Beamish-Society/.github/.github/workflows/check.yml@COMMIT  # vVERSION
+    with:
+      checks: '["lint", "test", "package", "image"]'
+      python: '["3.11", "3.14"]'
+"""
+PUBLISH = """\
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      checks: read
+    uses: The-Beamish-Society/.github/.github/workflows/release.yml@COMMIT  # vVERSION
+    with:
+      python: "3.11"
+"""
+TARGETS = {
+    "setup": [
+        "python3 -m venv .venv",
+        "$(PYTHON) -m pip install --quiet --disable-pip-version-check -e '.[test]'",
+    ],
+    "lint": ["$(PYTHON) -m ruff check ."],
+    "test": [
+        "$(PYTHON) -m coverage run --branch -m unittest discover -s tests -v",
+        "$(PYTHON) -m coverage report",
+    ],
+    "package": ["$(PYTHON) tools/check_package.py"],
+    "image": ["sh tools/check_image.sh"],
+    "dist": [
+        'mkdir "$(DIST)"',
+        '$(PYTHON) -m build --wheel --outdir "$(DIST)"',
+        '$(PYTHON) tools/check_package.py "$(DIST)"',
+    ],
+}
+
+
+def read(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
 
 class CIPolicyTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.root = Path(__file__).resolve().parents[1]
-
-    def test_required_workflow_runs_tests_coverage_build_and_wheel_smoke(self) -> None:
-        workflow = (self.root / ".github/workflows/check.yml").read_text(
-            encoding="utf-8"
+    def test_the_workflows_are_exactly_the_two_calls_at_a_full_commit(self) -> None:
+        for name, expected in (("ci.yml", CI), ("publish.yml", PUBLISH)):
+            with self.subTest(name=name):
+                text = PIN.sub(r"\1COMMIT\2VERSION", read(f".github/workflows/{name}"))
+                self.assertEqual(text, expected)
+        self.assertEqual(
+            sorted(path.name for path in (ROOT / ".github/workflows").iterdir()),
+            ["ci.yml", "publish.yml"],
         )
-        for expected in (
-            'python-version: ["3.11", "3.14"]',
-            "python -m pip install -e '.[test]'",
-            "python -m coverage run --branch -m unittest discover -s tests -v",
-            "python -m coverage report",
-            "python -m build",
-            "pip install --no-deps",
-            "persist-credentials: false",
-        ):
-            with self.subTest(expected=expected):
-                self.assertIn(expected, workflow)
 
-        actions = re.findall(r"^\s*uses:\s*(\S+)", workflow, re.MULTILINE)
-        self.assertGreaterEqual(len(actions), 2)
-        for action in actions:
-            with self.subTest(action=action):
-                self.assertRegex(
-                    action,
-                    r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$",
+    def test_every_target_runs_exactly_this(self) -> None:
+        makefile = read("Makefile")
+        self.assertTrue(makefile.startswith("PYTHON := .venv/bin/python\nDIST := dist\n"))
+        for name, expected in TARGETS.items():
+            with self.subTest(name=name):
+                found = re.findall(
+                    rf"^{name}:(.*)\n((?:\t.*\n?)*)", makefile, re.MULTILINE
                 )
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0][0].split("##")[0].strip(), "")
+                self.assertEqual(
+                    [line.strip() for line in found[0][1].splitlines()], expected
+                )
+        self.assertRegex(makefile, r"(?m)^check: lint test package image ##")
+        phony = re.search(r"^\.PHONY: (.*)$", makefile, re.MULTILINE)
+        assert phony
+        self.assertLessEqual({*TARGETS, "help", "check", "version"}, set(phony[1].split()))
+
+    def test_the_coverage_floor_and_the_lint_rules(self) -> None:
+        tools = tomllib.loads(read("pyproject.toml"))["tool"]
+        self.assertEqual(tools["coverage"]["report"]["fail_under"], 85)
+        for part in tools["coverage"].values():
+            self.assertFalse({"omit", "exclude_lines", "exclude_also"} & set(part))
+        self.assertEqual(tools["ruff"], {"lint": {"select": ["E4", "E7", "E9", "F"]}})
+
+    def test_the_image_check_never_touches_the_running_servers_tag(self) -> None:
+        check = read("tools/check_image.sh")
+        self.assertIn("\nimage=imitation-krab:check\n", check)
+        self.assertNotIn("imitation-krab:local", check)
+        self.assertNotIn("compose", check)
 
     def test_complete_test_dependencies_are_explicit_and_runtime_stays_empty(
         self,
     ) -> None:
-        configuration = tomllib.loads(
-            (self.root / "pyproject.toml").read_text(encoding="utf-8")
-        )
-        project = configuration["project"]
+        project = tomllib.loads(read("pyproject.toml"))["project"]
         self.assertEqual(project["dependencies"], [])
         test_dependencies = project["optional-dependencies"]["test"]
-        for name in ("build", "coverage", "jsonschema", "referencing"):
+        for name in ("build", "coverage", "jsonschema", "referencing", "ruff"):
             with self.subTest(name=name):
                 self.assertTrue(
                     any(dependency.startswith(name) for dependency in test_dependencies)
                 )
 
-    def test_tag_release_publishes_only_verified_wheel_and_checksum(self) -> None:
-        workflow = (self.root / ".github/workflows/release.yml").read_text(
-            encoding="utf-8"
-        )
-        for expected in (
-            'tags: ["v*"]',
-            "contents: write",
-            "persist-credentials: false",
-            "python -m build --wheel",
-            'test "$GITHUB_REF_NAME" = "v$version"',
-            "pip install --no-deps",
-            "schemas/v1",
-            'cmp "$schema" "$installed/$(basename "$schema")"',
-            "sha256sum",
-            "sha256sum --check SHA256SUMS",
-            "gh release create",
-            "gh release upload",
-            "SHA256SUMS",
-            "--clobber",
-        ):
-            with self.subTest(expected=expected):
-                self.assertIn(expected, workflow)
-
-        actions = re.findall(r"^\s*uses:\s*(\S+)", workflow, re.MULTILINE)
-        self.assertEqual(len(actions), 2)
-        for action in actions:
-            with self.subTest(action=action):
-                self.assertRegex(
-                    action,
-                    r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$",
+    def test_schema_identifiers_keep_the_name_they_were_published_under(self) -> None:
+        schemas = sorted((ROOT / "schemas/v1").glob("*.schema.json"))
+        self.assertTrue(schemas)
+        for path in schemas:
+            with self.subTest(schema=path.name):
+                self.assertEqual(
+                    json.loads(path.read_text(encoding="utf-8"))["$id"],
+                    f"https://github.com/psyberone/imitation-krab/schemas/v1/{path.name}",
                 )
-
-        lowered = workflow.lower()
-        self.assertNotIn("pypi", lowered)
-        self.assertNotIn("twine", lowered)
-        self.assertNotIn("workflow_dispatch", lowered)
-        self.assertNotIn("dist/*", workflow)
 
 
 if __name__ == "__main__":
