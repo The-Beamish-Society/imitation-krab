@@ -105,9 +105,12 @@ class CIPolicyTests(unittest.TestCase):
         assert phony
         self.assertLessEqual({*TARGETS, "help", "check", "version"}, set(phony[1].split()))
 
-    def test_the_coverage_floor(self) -> None:
-        coverage = tomllib.loads(read("pyproject.toml"))["tool"]["coverage"]
-        self.assertEqual(coverage["report"]["fail_under"], 85)
+    def test_the_coverage_floor_and_the_lint_rules(self) -> None:
+        tools = tomllib.loads(read("pyproject.toml"))["tool"]
+        self.assertEqual(tools["coverage"]["report"]["fail_under"], 85)
+        for part in tools["coverage"].values():
+            self.assertFalse({"omit", "exclude_lines", "exclude_also"} & set(part))
+        self.assertEqual(tools["ruff"], {"lint": {"select": ["E4", "E7", "E9", "F"]}})
 
     def test_the_image_check_never_touches_the_running_servers_tag(self) -> None:
         check = read("tools/check_image.sh")

@@ -14,30 +14,30 @@ fi
 # As in a real installation: initialize, then start. There is no network and no published
 # port, and the storage is made for this run and removed after it.
 storage="krab-check-$$"
-server=""
 cleanup() {
-    if [ -n "$server" ]; then docker rm --force "$server" > /dev/null; fi
-    docker volume rm "$storage-data" "$storage-secrets" > /dev/null
+    docker rm --force "$storage" > /dev/null 2>&1 || true
+    docker volume rm --force "$storage-data" "$storage-secrets" > /dev/null
 }
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 run() {
-    docker run --network none --read-only --cap-drop ALL \
+    docker run --name "$storage" --network none --read-only --cap-drop ALL \
         --volume "$storage-data:/var/lib/imitation-krab/data" \
         --volume "$storage-secrets:/var/lib/imitation-krab/secrets" "$@"
 }
 docker volume create "$storage-data" > /dev/null
 docker volume create "$storage-secrets" > /dev/null
-trap cleanup EXIT
 run --rm "$image" init > /dev/null
-server="$(run --detach "$image")"
+run --detach "$image" > /dev/null
 tries=0
-until docker exec "$server" python -c "
+until docker exec "$storage" python -c "
 import json, urllib.request
 answer = urllib.request.urlopen('http://127.0.0.1:8765/v1/health', timeout=2)
 raise SystemExit(json.load(answer) != {'status': 'ok'})" 2> /dev/null; do
     tries=$((tries + 1))
     if [ "$tries" -ge 20 ]; then
         echo "the server in the image never answered:" >&2
-        docker logs "$server" >&2
+        docker logs "$storage" >&2
         exit 1
     fi
     sleep 1

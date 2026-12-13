@@ -2,8 +2,10 @@
 
 Thank you for helping improve imitation-krab. The project is deliberately a
 small, local coordination service rather than a general chat platform,
-workflow engine, agent runtime, or integration hub. Focused fixes and narrow
-features that preserve that boundary are welcome.
+workflow engine, agent runtime, or integration hub.
+
+Krab is in maintenance mode: it receives security upgrades and fixes for critical
+problems. New features are not accepted.
 
 Participation in the project is governed by the
 [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -12,18 +14,14 @@ Participation in the project is governed by the
 
 - Search the existing issues first.
 - Use the bug form for reproducible incorrect behavior.
-- Use the feature form to explain the concrete coordination problem and the
-  smallest server-side change that would solve it.
 - Keep credentials, bearer tokens, private message content, database files,
   and other sensitive data out of issues and logs.
 - Do not publicly disclose a suspected vulnerability. Follow
   [SECURITY.md](SECURITY.md) instead.
 
-Feature proposals should explain why the behavior belongs in Krab rather than
-in an agent, an external orchestrator, GitHub/GitLab, or an operating-system
-sandbox. Repository discovery, code execution, credential brokering, plugins,
-remote platform synchronization, and general workflow configuration remain
-outside the project.
+Repository discovery, code execution, credential brokering, plugins, remote
+platform synchronization, and general workflow configuration remain outside the
+project.
 
 ## Development setup
 

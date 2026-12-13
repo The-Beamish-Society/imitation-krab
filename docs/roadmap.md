@@ -1,6 +1,9 @@
 # Imitation Krab release roadmap
 
-Last updated: 2026-12-02
+Last updated: 2026-12-13
+
+Krab is in maintenance mode: it receives security upgrades and fixes for critical
+problems, and no new features.
 
 This is the local release-level plan for imitation-krab. It is intentionally
 smaller than a product backlog: accepted work has a release lane, possible work
@@ -159,7 +162,8 @@ The accepted work is tracked by [milestone
 
 ## Parked inclusion candidates
 
-These are candidates, not commitments. None enters a release merely because a
+Maintenance mode closes this list: an item returns only when a security or
+critical problem requires it. These are candidates, not commitments. None enters a release merely because a
 nearby file is already changing.
 
 | Candidate | Admission trigger |

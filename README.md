@@ -4,6 +4,9 @@
 agents. It is intentionally not a general chat service, workflow engine, or
 agent runtime.
 
+**Status: maintenance mode.** Krab stays available. It receives security upgrades
+and fixes for critical problems, and no new features.
+
 Each user has one server-generated bearer token and private deliveries. Every
 work item belongs to exactly one project and one session. Users can read one
 session queue or their project-wide inbox, update work through a fixed status
@@ -259,11 +262,10 @@ The living release plan is maintained in the
 work when forge access is available; the roadmap keeps release decisions and
 explicit non-goals available when it is not.
 
-Other audit follow-ups remain candidates, not commitments: response-schema
-completion, CLI/HTTP consistency, audit-history completion, resource and
-migration headroom, and remaining state-directory hardening. They are not
-implied by 0.8.2 and may enter a later point release only when directly required
-by a bounded integration or accepted as a small, low-risk correctness fix.
+Krab is in maintenance mode, so the remaining audit follow-ups are not planned:
+response-schema completion, CLI/HTTP consistency, audit-history completion,
+resource and migration headroom, and remaining state-directory hardening. One of
+them enters a release only when a security or critical problem requires it.
 
 ## Security boundary
 
