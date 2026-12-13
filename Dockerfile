@@ -33,4 +33,4 @@ EXPOSE 8765
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["python", "-m", "imitation_krab"]
-CMD ["serve", "--container-bind", "--port", "8765"]
+CMD ["serve", "--no-such-flag", "--container-bind", "--port", "8765"]
