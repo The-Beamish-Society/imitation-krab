@@ -37,9 +37,10 @@ PYTHONPATH=src python3 -m imitation_krab --version
 For an editable environment:
 
 ```console
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[test]'
+make setup
 ```
+
+It creates `.venv` and installs `.[test]` there.
 
 The `test` extra is development-only. The installed daemon and CLI retain zero
 third-party runtime dependencies. Schema validation is part of the complete
@@ -71,20 +72,22 @@ verification, release decision, and deployment are complete.
 
 ## Tests and verification
 
-Run the complete suite from the repository root:
+Run what CI runs, from the repository root:
 
 ```console
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:tests \
-  python3 -m unittest discover -s tests -v
+make check
 ```
 
-Coverage is branch-aware and must remain at or above 85%:
+| Command | What it proves |
+|---|---|
+| `make lint` | No obvious mistakes (ruff) |
+| `make test` | The complete suite, with branch coverage at or above 85% |
+| `make package` | The wheel installs cleanly, starts, and carries its schemas |
+| `make image` | The Docker image builds and starts (needs Docker) |
 
-```console
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src \
-  python3 -m coverage run --branch -m unittest discover -s tests
-python3 -m coverage report
-```
+A pull request shows the same names, and cannot be merged into `main` until
+`check / required` is green. The shared workflow behind them is
+[The Beamish Society's repository standard](https://github.com/The-Beamish-Society/.github).
 
 For behavior changes:
 
@@ -141,10 +144,12 @@ running the verification, and explaining the change accurately.
 
 The package version in `pyproject.toml` and `imitation_krab.__version__` must
 match. An annotated `vX.Y.Z` tag triggers the pinned release workflow, which
-refuses a tag/version mismatch, builds and clean-installs one universal wheel,
-compares the installed schema catalog to the tagged source, and verifies its
-SHA-256 checksum before upload. The workflow creates the GitHub release when
-needed and attaches only the wheel and `SHA256SUMS`.
+refuses a tag/version mismatch, a commit that is not on `main`, and a commit whose
+`check / required` did not pass. That check is what clean-installs the wheel and
+compares its schema catalog to the source. The workflow then builds one universal
+wheel, verifies its SHA-256 checksum, and creates the GitHub release with only the
+wheel and `SHA256SUMS`. It never replaces a published file, and refuses a tag that
+already has a release, so do not create the release by hand.
 
 Do not hand-publish a release wheel from an untagged tree. Krab does not publish
 to PyPI and does not maintain a separate client package.

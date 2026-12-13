@@ -304,7 +304,7 @@ ownership and permissions remain isolated per user.
 Install the current source directly from GitHub on another machine:
 
 ```console
-uv tool install git+https://github.com/psyberone/imitation-krab.git
+uv tool install git+https://github.com/The-Beamish-Society/imitation-krab.git
 ```
 
 After updating a local checkout, replace the installed tool with that version:
@@ -320,12 +320,11 @@ Uninstall it with `uv tool uninstall imitation-krab`.
 For editable development from this directory:
 
 ```console
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[test]'
+make setup
 ```
 
-The `test` extra installs development-only coverage, schema-validation, and
-package-build tools. Krab itself retains no third-party runtime dependencies.
+That makes `.venv` and installs Krab there with its `test` extra: the
+development-only coverage, schema-validation, lint, and package-build tools. Krab itself retains no third-party runtime dependencies.
 Installing may obtain the standard `setuptools` build backend if it is absent.
 For a completely uninstalled/offline invocation, use
 `PYTHONPATH=src python3 -m imitation_krab` in place of `krab`.
@@ -805,7 +804,7 @@ members can inspect the queues:
 
 ```console
 krab --token-file ~/.config/imitation-krab/primary-dev.token \
-  claim-add 'psyberone/imitation-krab#42' \
+  claim-add 'The-Beamish-Society/imitation-krab#42' \
   --project imitation-krab --kind issue
 
 krab --token-file ~/.config/imitation-krab/worker-one.token \
@@ -823,9 +822,9 @@ krab --token-file ~/.config/imitation-krab/primary-dev.token \
 krab --token-file ~/.config/imitation-krab/primary-dev.token \
   prs --project imitation-krab --status active --assignee worker-one
 
-krab issues --project imitation-krab --external-id 'psyberone/imitation-krab#42'
+krab issues --project imitation-krab --external-id 'The-Beamish-Society/imitation-krab#42'
 
-krab prs --project imitation-krab --external-id 'psyberone/imitation-krab#57' \
+krab prs --project imitation-krab --external-id 'The-Beamish-Society/imitation-krab#57' \
   --status active --assignee worker-one
 ```
 
@@ -840,7 +839,7 @@ Unfiltered queues group effective state in this order: `under_review`, `active`,
 
 HTTP queue reads accept the same `external_id` query parameter. Percent-encode
 reserved characters, especially `#` (as `%23`), for example:
-`GET /v1/projects/imitation-krab/issues?external_id=psyberone%2Fimitation-krab%2342`.
+`GET /v1/projects/imitation-krab/issues?external_id=The-Beamish-Society%2Fimitation-krab%2342`.
 
 An agent can list all issue and pull-request claims currently assigned to its
 authenticated identity, including their current versions, in one CLI call:
@@ -857,8 +856,8 @@ identifiers. The command accepts a file path or `-` for standard input:
 
 ```json
 [
-  "psyberone/imitation-krab#42",
-  "psyberone/imitation-krab#57"
+  "The-Beamish-Society/imitation-krab#42",
+  "The-Beamish-Society/imitation-krab#57"
 ]
 ```
 
@@ -1235,6 +1234,17 @@ ASCII.
 ## Test
 
 ```console
+make setup    # once, from a clean checkout
+make check    # everything CI runs
+```
+
+`make` alone lists each check: `lint`, `test`, `package` and `image`. The last one
+needs Docker, and builds an image of its own without touching the one a server runs
+from. A pull request shows the same names.
+
+To run the suite alone from the source tree, without installing anything:
+
+```console
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
@@ -1248,12 +1258,8 @@ migration checks (also suitable for an operator's focused mutation run):
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_v08*.py' -v
 ```
 
-Coverage is measured with branch tracking and must remain at or above 85%:
-
-```console
-PYTHONPATH=src python3 -m coverage run -m unittest discover -s tests
-python3 -m coverage report
-```
+Coverage is measured with branch tracking and must remain at or above 85%.
+`make test` measures it.
 
 ## Contributing
 

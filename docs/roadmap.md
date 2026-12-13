@@ -56,7 +56,7 @@ silently widened; it is not a second API specification.
 
 ## Delivered 0.8.3 scope
 
-### R083-1: explicit sibling-container server origin ([#21](https://github.com/psyberone/imitation-krab/issues/21))
+### R083-1: explicit sibling-container server origin ([#21](https://github.com/The-Beamish-Society/imitation-krab/issues/21))
 
 Support an exact, bounded allowlist for named hosts on a private container
 network. Loopback remains the default and requires no new configuration.
@@ -83,7 +83,7 @@ configuration, Host-header validation, URL credential/path rejection, and
 normal loopback behavior. This work adds no endpoint, authorization grant,
 workflow state, database column, or schema migration.
 
-### R083-2: official wheel release asset ([#22](https://github.com/psyberone/imitation-krab/issues/22))
+### R083-2: official wheel release asset ([#22](https://github.com/The-Beamish-Society/imitation-krab/issues/22))
 
 Publish the existing universal distribution as an official release artifact;
 do not create a second client-only package.
@@ -147,15 +147,15 @@ are not 0.8.3 scope.
 
 | Issue | Disposition |
 | --- | --- |
-| [#12](https://github.com/psyberone/imitation-krab/issues/12) atomic claim submit-and-notify | Closed; implemented by `ad2cafa` as `claim-submit` |
-| [#19](https://github.com/psyberone/imitation-krab/issues/19) bounded held claim | Closed; implemented by `ad2cafa`; structured dependencies remain rejected |
-| [#16](https://github.com/psyberone/imitation-krab/issues/16) current-open inbox and capacity warnings | Closed; implemented by `d95d869` in v0.8.1 |
-| [#15](https://github.com/psyberone/imitation-krab/issues/15) route-cap incident parent | Closed; accepted sub-work is complete; cursor-driven or wildcard bulk closure and alternate mutation budgets remain rejected |
+| [#12](https://github.com/The-Beamish-Society/imitation-krab/issues/12) atomic claim submit-and-notify | Closed; implemented by `ad2cafa` as `claim-submit` |
+| [#19](https://github.com/The-Beamish-Society/imitation-krab/issues/19) bounded held claim | Closed; implemented by `ad2cafa`; structured dependencies remain rejected |
+| [#16](https://github.com/The-Beamish-Society/imitation-krab/issues/16) current-open inbox and capacity warnings | Closed; implemented by `d95d869` in v0.8.1 |
+| [#15](https://github.com/The-Beamish-Society/imitation-krab/issues/15) route-cap incident parent | Closed; accepted sub-work is complete; cursor-driven or wildcard bulk closure and alternate mutation budgets remain rejected |
 
 The accepted work is tracked by [milestone
-0.8.3](https://github.com/psyberone/imitation-krab/milestone/5): R083-1 is
-[#21](https://github.com/psyberone/imitation-krab/issues/21) and R083-2 is
-[#22](https://github.com/psyberone/imitation-krab/issues/22).
+0.8.3](https://github.com/The-Beamish-Society/imitation-krab/milestone/5): R083-1 is
+[#21](https://github.com/The-Beamish-Society/imitation-krab/issues/21) and R083-2 is
+[#22](https://github.com/The-Beamish-Society/imitation-krab/issues/22).
 
 ## Parked inclusion candidates
 
