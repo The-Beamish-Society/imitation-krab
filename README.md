@@ -1242,10 +1242,10 @@ make check    # everything CI runs
 needs Docker, and builds an image of its own without touching the one a server runs
 from. A pull request shows the same names.
 
-To run the suite alone from the source tree, without installing anything:
+After `make setup`, this runs the suite alone:
 
 ```console
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 The suite exercises the service and complete HTTP handler through local socket
