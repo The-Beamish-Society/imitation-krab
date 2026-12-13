@@ -14,3 +14,8 @@ jobs:
     with:
       checks: '["lint", "test", "package", "image"]'
       python: '["3.11", "3.14"]'
+
+  other:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo ${{ github.event.pull_request.title }}
