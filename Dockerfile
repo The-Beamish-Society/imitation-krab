@@ -1,4 +1,4 @@
-FROM python:3.14.8-slim-trixie@sha256:89fb7d3da20043c370643435258bdd7ab755d326d359001d02988ed15ae5219e
+FROM python:3.14.8-slim-trixie@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a
 
 RUN groupadd --gid 10001 krab \
     && useradd --uid 10001 --gid krab --no-create-home \
