@@ -19,7 +19,7 @@
             "properties": {
               "project_id": {"type": "string", "pattern": "^prj_[0-9a-f]{32}$"},
               "project_key": {"type": "string"},
-              "role": {"enum": ["member", "coordinator", "admin"]}
+              "role": {"enum": ["member", "reviewer", "coordinator", "admin"]}
             }
           },
           "untrusted_text": {

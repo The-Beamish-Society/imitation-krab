@@ -72,6 +72,7 @@ WORK_KINDS = {"issue", "pull_request"}
 WORK_STATUSES = {"available", "claimed", "active", "held", "under_review", "done"}
 WORK_STATUS_TARGETS = {"active", "held", "under_review", "done"}
 COORDINATION_ROLES = {"coordinator", "admin"}
+PROJECT_WIDE_ACTIVITY_ROLES = COORDINATION_ROLES | {"member"}
 
 
 class ServiceError(RuntimeError):
@@ -115,19 +116,9 @@ class Service:
         try:
             rows = conn.execute(
                 """
-                SELECT
-                    p.id,
-                    p.project_key,
-                    p.label,
-                    CASE
-                        WHEN pm.role = 'admin' THEN 'admin'
-                        WHEN pc.user_id IS NOT NULL THEN 'coordinator'
-                        ELSE 'member'
-                    END AS role
-                FROM project_members pm
+                SELECT p.id, p.project_key, p.label, pm.role
+                FROM project_member_roles pm
                 JOIN projects p ON p.id = pm.project_id
-                LEFT JOIN project_coordinators pc
-                  ON pc.project_id = pm.project_id AND pc.user_id = pm.user_id
                 WHERE pm.user_id = ?
                 ORDER BY p.project_key
                 """,
@@ -1360,6 +1351,20 @@ class Service:
             conn.execute("BEGIN")
             project = self._project_membership(conn, actor["id"], project_key)
             claim = self._work_claim_row(conn, project["id"], kind, claim_id)
+            # A shared claim is not permission to see every linked conversation.
+            visible_notifications = None
+            if project["role"] not in PROJECT_WIDE_ACTIVITY_ROLES:
+                visible_notifications = {
+                    item["id"]
+                    for item in conn.execute(
+                        """
+                        SELECT id FROM items
+                        WHERE project_id = ? AND work_claim_id = ?
+                          AND (creator_id = ? OR recipient_id = ?)
+                        """,
+                        (project["id"], claim_id, actor["id"], actor["id"]),
+                    )
+                }
             rows = conn.execute(
                 """
                 SELECT a.action, a.details_json, a.created_at,
@@ -1383,6 +1388,11 @@ class Service:
         for row in rows:
             details = json.loads(row["details_json"])
             if details.get("project_id") != project["id"]:
+                continue
+            if (
+                visible_notifications is not None
+                and details.get("notification_item_id") not in visible_notifications
+            ):
                 continue
             stored_round = details.get("review_round")
             if row["action"] == "work_claim.submitted":
@@ -2411,6 +2421,7 @@ class Service:
         while True:
             conn = self.db.connect()
             try:
+                conn.execute("BEGIN")
                 self._require_current_actor(conn, actor)
                 project = self._project_membership(conn, actor["id"], project_key)
                 rows = conn.execute(
@@ -2446,10 +2457,18 @@ class Service:
                     JOIN users event_actor ON event_actor.id = e.actor_id
                     LEFT JOIN work_claims wc ON wc.id = i.work_claim_id
                     WHERE e.project_id = ? AND e.seq > ?
+                      AND (? OR i.creator_id = ? OR i.recipient_id = ?)
                     ORDER BY e.seq
                     LIMIT ?
                     """,
-                    (project["id"], after, limit),
+                    (
+                        project["id"],
+                        after,
+                        project["role"] in PROJECT_WIDE_ACTIVITY_ROLES,
+                        actor["id"],
+                        actor["id"],
+                        limit,
+                    ),
                 ).fetchall()
             finally:
                 conn.close()
@@ -2596,19 +2615,10 @@ class Service:
     ) -> sqlite3.Row:
         row = conn.execute(
             """
-            SELECT
-                p.id,
-                p.project_key,
-                CASE
-                    WHEN pm.role = 'admin' THEN 'admin'
-                    WHEN pc.user_id IS NOT NULL THEN 'coordinator'
-                    ELSE 'member'
-                END AS role
+            SELECT p.id, p.project_key, pm.role
             FROM projects p
-            JOIN project_members pm ON pm.project_id = p.id
+            JOIN project_member_roles pm ON pm.project_id = p.id
             JOIN users u ON u.id = pm.user_id
-            LEFT JOIN project_coordinators pc
-              ON pc.project_id = pm.project_id AND pc.user_id = pm.user_id
             WHERE p.project_key = ? AND pm.user_id = ? AND u.active = 1
             """,
             (project_key, user_id),
@@ -2639,20 +2649,11 @@ class Service:
     ) -> sqlite3.Row:
         row = conn.execute(
             """
-            SELECT
-                u.id,
-                u.handle,
-                CASE
-                    WHEN pm.role = 'admin' THEN 'admin'
-                    WHEN pc.user_id IS NOT NULL THEN 'coordinator'
-                    ELSE 'member'
-                END AS role
-            FROM project_members pm
+            SELECT u.id, u.handle, pm.role
+            FROM project_member_roles pm
             JOIN users u ON u.id = pm.user_id
             JOIN session_members sm
               ON sm.project_id = pm.project_id AND sm.user_id = pm.user_id
-            LEFT JOIN project_coordinators pc
-              ON pc.project_id = pm.project_id AND pc.user_id = pm.user_id
             WHERE pm.project_id = ? AND sm.session_id = ?
               AND u.handle = ? AND u.active = 1
             """,

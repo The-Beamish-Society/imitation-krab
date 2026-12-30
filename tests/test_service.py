@@ -2359,6 +2359,8 @@ class DatabaseMigrationTests(unittest.TestCase):
                     CREATE TABLE project_members (
                         project_id TEXT NOT NULL,
                         user_id TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
                         PRIMARY KEY (project_id, user_id)
                     );
                     CREATE TABLE items (

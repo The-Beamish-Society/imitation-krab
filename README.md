@@ -12,7 +12,8 @@ work item belongs to exactly one project and one session. Users can read one
 session queue or their project-wide inbox, update work through a fixed status
 machine, and send a bodyless reminder. Active project members can also read a
 minimal project activity feed containing trusted event metadata and untrusted
-work-item titles. They cannot inspect another user’s bodies, notes, verdict
+work-item titles. Reviewers see activity only for items they sent or received.
+Users cannot inspect another user’s bodies, notes, verdict
 prose, message history, or open a peer-to-peer connection.
 
 Each project also has two shared claim queues: issues and pull requests. They
@@ -32,6 +33,12 @@ package dependencies beyond Python 3.11 or newer. Its explicit container mode
 binds the container namespace while the supplied Compose deployment publishes
 the API only on host loopback. An operator may separately allow exact named
 hosts on one private Docker network; both server and client must opt in.
+
+## Unreleased
+
+The local administrator can assign the `reviewer` role to limit a project
+member's view of messages. Schema 11 preserves all existing roles. Update
+the server and local admin CLI together before assigning reviewers.
 
 ## Release 0.8.3
 
@@ -448,14 +455,14 @@ docker compose ps
 curl --fail --silent http://127.0.0.1:8765/v1/health
 ```
 
-New images migrate an existing schema 1 through 9 database to schema 10 at
+Images built from this tree migrate a schema 1 through 10 database to schema 11 at
 startup without deleting users, projects, sessions, messages, or claims. Take
 a verified backup before updating, then rebuild and recreate the service
 container:
 
 ```console
 docker compose --profile admin run --rm krab-admin \
-  admin backup "/var/lib/imitation-krab/backups/krab-before-v10.db"
+  admin backup "/var/lib/imitation-krab/backups/krab-before-v11.db"
 docker compose build --pull
 docker compose up --detach --force-recreate krab
 ```
@@ -559,9 +566,25 @@ Project roles are deliberately fixed:
 
 | Role | Project capabilities |
 | --- | --- |
-| `member` | Read claim queues, self-claim, activate/hold/resume assigned work, explicitly submit it to a reviewer, release claimed/active/held work, and participate in sessions |
+| `member` | Read claim queues, self-claim, activate/hold/resume assigned work, submit it to a coordinator or admin, release claimed/active/held work, and participate in sessions |
+| `reviewer` | Same work permissions as a member. Activity and review history are limited to messages this user sent or received. |
 | `coordinator` | Member capabilities plus claim creation/import, explicit assignment, hold/resume override, atomic review of another assignee's work, and stale/review-claim release |
 | `admin` | Coordinator capabilities plus project-level override such as closing another creator's completed session by known ID |
+
+For independent reviews, give each gate a separate Krab user. Assign the
+restriction locally for each existing user in the project, for example
+
+```console
+krab admin project-add-user imitation-krab gate-one --role reviewer
+```
+
+Omitting `--role` preserves an existing reviewer restriction. Use an explicit
+`--role member` to restore ordinary member access.
+
+The reviewer can send findings to the coordinator. Only a coordinator or
+admin can issue a claim verdict. Sharing a session or linking messages to
+the same claim doesn't expose other reviewers' messages. Reusing a user
+retains access to that user's earlier exchanges, even after token rotation.
 
 No role can create users, rotate credentials, or change membership over HTTP.
 Those operations remain local administrative commands. Keep the human
@@ -715,8 +738,7 @@ same `(project, session, creator, recipient)` scope enforced by the 100-open-ite
 send cap. At most 100 route summaries are returned;
 `routes_truncated` says whether additional summaries exist. Project outsiders
 receive the normal scope-hiding response, and no caller can request another
-recipient's projection. Project activity remains a separate title-visible
-member feed.
+recipient's projection. Project activity has its own visibility rules.
 
 An `item.created` queue or inbox event includes its untrusted title and body;
 later events include only the applicable title and status note. To inspect the
@@ -766,7 +788,7 @@ The returned `user_id` is the identity link. A bearer token is credential
 material and must not be used as an application identity key or accepted as a
 login credential by an external orchestrator.
 
-Every active project member can consume a project-visible activity feed:
+Every active project member can read the activity feed for their role:
 
 ```text
 GET /v1/projects/imitation-krab/activity?after=0&limit=50&wait=30
@@ -776,15 +798,16 @@ The feed is ordered by server event sequence, uses the same 100-event page and
 30-second wait caps as private queues, and has no acknowledgement state. A
 consumer persists `next_cursor` only after transactionally processing the
 returned page. Events contain actor, creator, recipient, session, item status,
-version, and an immutable claim link when present. Members, coordinators, and
-admins receive the same activity shape; elevated project roles do not reveal
-private content.
+version, and an immutable claim link when present.
 
-A work-item title is visible to all active members of its project. Bodies,
-notes, verdict prose, and history remain visible only through existing
-participant-authorized endpoints. Activity responses do not include content
-risk flags because existing flags may combine signals from private bodies or
-notes. Titles remain untrusted text.
+Members, coordinators, and admins see events and titles across the project.
+Reviewers see events only for items where they are the creator or recipient.
+Krab checks this before pagination on each poll. Hidden events neither wake
+a waiting reader nor advance `next_cursor`. Sequence numbers can have gaps.
+
+Titles remain untrusted text. Only item participants can read bodies, notes,
+verdict prose, and message history. Activity responses omit content risk
+flags because those flags can reflect private bodies or notes.
 
 Krab does not store repository paths, agent profiles, execution configuration,
 credentials for other systems, or an orchestrator's runtime state. The claim
@@ -934,7 +957,7 @@ krab --token-file ~/.config/imitation-krab/worker-one.token \
   --to primary-dev --expected-version 5 --body-file resubmission.txt
 ```
 
-The reviewer can then approve and complete version 6:
+The coordinator or admin can then approve and complete version 6:
 
 ```console
 krab --token-file ~/.config/imitation-krab/primary-dev.token \
@@ -972,8 +995,11 @@ krab claim-show clm_0123456789abcdef0123456789abcdef \
 ```
 
 The history exposes only allowlisted submission/verdict metadata, including
-the linked notification ID for atomic submissions. Submission and verdict
-prose remain in their linked private items. The older
+the linked notification ID for atomic submissions. For a `reviewer`,
+`review_history` includes only entries whose notification they sent or
+received. Entries without a notification are omitted. The current claim
+state, assignee, version, and review round remain shared. Submission and
+verdict prose remain in their linked private items. The older
 `claim-status CLAIM under-review` transition remains available for compatible
 clients but sends no review request; new clients should use `claim-submit`.
 Claims do not gain labels, priorities, dependencies, reservations, or arbitrary
@@ -1077,6 +1103,8 @@ migrations preserve IDs, versions, claim links, indexes, triggers, history, and
 deliveries. Schema 9 rebuilds the claim table to add `held` while preserving
 IDs, assignees, versions, review rounds, message links, indexes, and triggers.
 Schema 10 adds the current-open inbox query index without rewriting item rows.
+Schema 11 adds project reviewer restrictions and a view of effective roles
+without rewriting memberships or messages.
 Foreign-key integrity is checked before commit; a failed migration rolls back
 the schema and data.
 

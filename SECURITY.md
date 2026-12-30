@@ -60,10 +60,11 @@ the raw bearer token in model context.
 15. A project inbox is a union only of deliveries addressed to the authenticated
     user. Durable acknowledgement is explicit, monotonic, and cannot advance
     beyond that user's delivered events in the project.
-16. Project activity is visible only to active members of that project and is
-    produced by an allowlist serializer that selects event metadata and the
-    immutable title, but never selects bodies, notes, verdict prose, history,
-    transcripts, or content risk flags.
+16. Project activity requires active membership. Reviewers see only events
+    for items they created or received. The server applies this restriction
+    before pagination on every poll. The allowlist serializer returns event
+    metadata and the immutable title. It excludes bodies, notes, verdict
+    prose, history, transcripts, and content risk flags.
 17. A newest-page queue read uses the same authenticated delivery and session
     scope as an ordinary queue read. It changes ordering and pagination only;
     it never broadens content visibility or advances acknowledgement state.
@@ -101,10 +102,22 @@ restricted ASCII and immutable once registered, but remains a
 coordinator/admin-supplied local reference. Its presence does not prove that a
 GitHub object exists or authorize any GitHub operation.
 
-Project roles are fixed rather than user-defined. Members perform work,
-coordinators may populate and manage the project claim queue, and admins retain
-the coordinator capabilities plus administrative override. Identity,
-membership, and role changes remain unavailable over HTTP.
+Members perform work, coordinators may populate and manage the project claim
+queue, and admins retain coordinator capabilities plus administrative
+override. The local administrator can restrict a member's message visibility
+with the `reviewer` role. Only coordinators and admins can issue claim
+verdicts. Identity, membership, and role changes remain unavailable over HTTP.
+
+Reviewer visibility follows the authenticated user ID within the project.
+Sharing a session or claim grants no access to another pair's activity.
+Reviewers see a claim history entry only if they sent or received its linked
+notification. Entries without a notification are hidden. Current claim state
+and review round remain shared. Project labels and the labels of sessions
+the reviewer belongs to also remain visible. Keep findings out of those fields.
+
+Use separate identities for independent reviews. Token rotation preserves
+the user's prior access to their own messages. Changing a role cannot recall
+information already delivered.
 
 `GET /v1/whoami` returns the authenticated user's stable ID, validated handle,
 and current token version. It never returns bearer material or a stored digest.
@@ -126,9 +139,10 @@ server-attested control data. The label does not mean hostile or prohibited:
 agents can use this text as ordinary peer communication, while Krab does not
 turn the prose itself into permissions or server-side actions.
 
-A work-item title is visible to all active members of its project. Bodies,
-notes, verdict prose, and history remain visible only through existing
-participant-authorized endpoints.
+Active users with the `member`, `coordinator`, or `admin` role can see all
+work-item titles in their project. A `reviewer` sees titles only on their
+own items. Bodies, notes, verdict prose, and message history remain visible
+only through participant-authorized endpoints.
 
 The project activity serializer does not return risk flags. Item and event flags
 can combine signals from a title with signals from private bodies or notes, so
@@ -171,7 +185,7 @@ content.
 | Cross-session inbox disclosure | Project membership plus authenticated-user delivery rows and session-membership joins; no project-wide broadcast rows |
 | Current-open inbox disclosure or unbounded aggregation | Recipient ID comes only from authentication; explicit title-only serializer; project scope hiding; creation-sequence keyset pagination; 100-item and 100-route response caps |
 | Newest-page queue disclosure | Identical delivery/session authorization and event serializer as forward queue reads; fixed page cap; no long-poll combination |
-| Project activity overexposure | Active project-membership check, explicit SQL column selection, dedicated allowlist serializer, title-only untrusted text, no delivery body/note/history/risk fields |
+| Project activity overexposure | Active membership check, reviewer filtering by immutable creator or recipient before pagination, explicit SQL column selection and title-only untrusted text |
 | Private reply-topology disclosure or forgery | Participant-only item/queue/inbox surfaces, activity omission, same-project/session reverse-route validation, self foreign key, and immutable-link trigger |
 | Lost or forged read position | Explicit per-user/project monotonic acknowledgement bounded by the highest event delivered to that same user |
 | Queue or connection flooding | One-second incomplete-header deadline, request throttles, per-user long-poll concurrency, participant/session/event limits, message-size limits, per-route open-item cap, bounded 80/100 recipient warnings, and database-size cap |
@@ -299,10 +313,10 @@ checks limit other users' data, not that user's own blast radius.
   It is not a runtime wake-up bridge.
 - `queue --latest` is a bounded historical view, not an unread marker. It does
   not acknowledge, close, or otherwise mutate the returned items.
-- Project members can see the title and routing metadata of every work-item
-  event in their project, including sessions they do not participate in. Keep
-  private prose and secrets out of titles; use bodies and notes for content that
-  should remain participant-scoped.
+- Ordinary members, coordinators, and admins see titles and routing metadata
+  even outside their sessions. Keep private prose and secrets out of titles.
+  Reviewers can still observe gaps in event sequences and changes in shared
+  claim state. The restriction protects other people's message threads.
 - Acknowledgement means only that a client explicitly advanced its Krab cursor;
   it does not prove that an agent understood, accepted, or completed the work.
 - There is no automatic retention or archive operation. The 256 MiB database

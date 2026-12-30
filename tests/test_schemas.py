@@ -171,6 +171,15 @@ class ResponseSchemaTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.assertFalse(validator.is_valid(payload))
 
+    def test_reviewer_is_published_in_project_and_membership_schemas(self) -> None:
+        self.db.add_project_member("project-one", "bob", "reviewer")
+        projects = self.service.list_projects(self.bob)
+        self.assertEqual(projects["projects"][0]["trusted_metadata"]["role"], "reviewer")
+        self.validate("project-list.schema.json", projects)
+        self.validate(
+            "admin-project-members.schema.json", self.db.list_project_members("project-one")
+        )
+
     def test_live_service_responses_match_the_catalog(self) -> None:
         self.validate("whoami.schema.json", self.service.whoami(self.alice))
         self.validate(

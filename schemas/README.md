@@ -36,6 +36,12 @@ only stdout document on failure; warnings and notices remain on stderr.
 | `admin project-list` | `v1/admin-project-list.schema.json` |
 | `admin project-members` | `v1/admin-project-members.schema.json` |
 
+The `projects` and `admin project-members` role enums include `reviewer`.
+Update strict consumers before assigning the role. Reviewers receive the same
+activity envelope, filtered to items they sent or received before pagination.
+Their `claim-show` responses contain the shared claim and only those
+`review_history` entries linked to notifications they sent or received.
+
 `v1/claim-import.schema.json` publishes both successful response variants: a
 committed import contains `created`, while `claim-import --dry-run` contains
 `would_create` and attests `dry_run: true`. Both variants retain closed,

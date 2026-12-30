@@ -36,7 +36,7 @@ from .config import (
     default_token_file,
     server_allowed_hosts,
 )
-from .db import TOKEN_RE, Database, DatabaseError, TokenDeliveryReceipt
+from .db import PROJECT_ROLES, TOKEN_RE, Database, DatabaseError, TokenDeliveryReceipt
 from .http_api import serve
 from .io_utils import write_all
 from .sanitize import ValidationError, terminal_lines, validate_external_id
@@ -443,7 +443,12 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     project_member.add_argument("project")
     project_member.add_argument("handle")
     project_member.add_argument(
-        "--role", choices=["member", "coordinator", "admin"], default="member"
+        "--role",
+        choices=PROJECT_ROLES,
+        help=(
+            "defaults to member, preserving an existing reviewer restriction. "
+            "Reviewers see only items they sent or received."
+        ),
     )
     backup = admin_sub.add_parser(
         "backup", help="create a live-safe SQLite snapshot without overwriting"
@@ -526,7 +531,7 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
 
     claim_review = sub.add_parser(
         "claim-review",
-        help="atomically record a reviewer verdict and notify the assignee",
+        help="record a coordinator or admin verdict and notify the assignee atomically",
     )
     claim_review.add_argument("claim_id")
     claim_review.add_argument("action", choices=["changes-requested", "approved"])

@@ -21,7 +21,8 @@ from .io_utils import write_all
 from .sanitize import sanitize_text, validate_handle, validate_project_key
 
 TOKEN_RE = re.compile(r"^krab_(usr_[0-9a-f]{32})_([A-Za-z0-9_-]{43})$")
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+PROJECT_ROLES = ("member", "reviewer", "coordinator", "admin")
 
 
 SCHEMA = """
@@ -498,6 +499,36 @@ MIGRATION_9_TO_10 = (
     """,
 )
 
+# A reviewer remains a member, with a project-specific restriction. Resolve it
+# before any elevated role so all readers use the same visibility decision.
+MIGRATION_10_TO_11 = (
+    """
+    CREATE TABLE IF NOT EXISTS project_reviewers (
+        project_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        PRIMARY KEY (project_id, user_id),
+        FOREIGN KEY (project_id, user_id)
+            REFERENCES project_members(project_id, user_id) ON DELETE RESTRICT
+    )
+    """,
+    """
+    CREATE VIEW IF NOT EXISTS project_member_roles AS
+    SELECT pm.project_id, pm.user_id, pm.created_at,
+           CASE
+               WHEN pr.user_id IS NOT NULL THEN 'reviewer'
+               WHEN pm.role = 'admin' THEN 'admin'
+               WHEN pc.user_id IS NOT NULL THEN 'coordinator'
+               ELSE 'member'
+           END AS role
+    FROM project_members pm
+    LEFT JOIN project_reviewers pr
+      ON pr.project_id = pm.project_id AND pr.user_id = pm.user_id
+    LEFT JOIN project_coordinators pc
+      ON pc.project_id = pm.project_id AND pc.user_id = pm.user_id
+    """,
+)
+SCHEMA += ";\n".join(MIGRATION_10_TO_11) + ";\n"
+
 
 class DatabaseError(RuntimeError):
     pass
@@ -683,7 +714,7 @@ class Database:
         version = rows[0]["version"]
         if version == SCHEMA_VERSION:
             return
-        if version not in {1, 2, 3, 4, 5, 6, 7, 8, 9}:
+        if version not in {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}:
             raise DatabaseError("unsupported database schema version")
 
         conn.execute("PRAGMA foreign_keys = OFF")
@@ -693,7 +724,7 @@ class Database:
             if len(locked_rows) != 1:
                 raise DatabaseError("database schema metadata is invalid")
             locked_version = locked_rows[0]["version"]
-            if locked_version not in {1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION}:
+            if locked_version not in {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SCHEMA_VERSION}:
                 raise DatabaseError("unsupported database schema version")
             if locked_version == 1:
                 for statement in MIGRATION_1_TO_2:
@@ -759,6 +790,19 @@ class Database:
             if locked_version == 9:
                 self._migrate_open_inbox_index(conn)
                 conn.execute("UPDATE schema_meta SET version = 10 WHERE version = 9")
+                locked_version = 10
+            if locked_version == 10:
+                for statement in MIGRATION_10_TO_11:
+                    conn.execute(statement)
+                # SQLite can create a view whose dependencies do not exist.
+                try:
+                    conn.execute(
+                        "SELECT project_id, user_id, created_at, role "
+                        "FROM project_member_roles LIMIT 0"
+                    )
+                except sqlite3.OperationalError as exc:
+                    raise DatabaseError("database project role prerequisites are missing") from exc
+                conn.execute("UPDATE schema_meta SET version = 11 WHERE version = 10")
             if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise DatabaseError("database migration violates foreign-key integrity")
             conn.commit()
@@ -1233,16 +1277,9 @@ class Database:
                 """
                 SELECT
                     u.id, u.handle, u.active, u.token_version,
-                    pm.created_at AS member_since,
-                    CASE
-                        WHEN pm.role = 'admin' THEN 'admin'
-                        WHEN pc.user_id IS NOT NULL THEN 'coordinator'
-                        ELSE 'member'
-                    END AS role
-                FROM project_members pm
+                    pm.created_at AS member_since, pm.role
+                FROM project_member_roles pm
                 JOIN users u ON u.id = pm.user_id
-                LEFT JOIN project_coordinators pc
-                  ON pc.project_id = pm.project_id AND pc.user_id = pm.user_id
                 WHERE pm.project_id = ?
                 ORDER BY u.handle
                 """,
@@ -1299,12 +1336,12 @@ class Database:
         return {"id": project_id, "key": project_key, "label": label_text}
 
     def add_project_member(
-        self, project_key: str, handle: str, role: str
+        self, project_key: str, handle: str, role: str | None
     ) -> dict[str, Any]:
         project_key = validate_project_key(project_key)
         handle = validate_handle(handle)
-        if role not in {"member", "coordinator", "admin"}:
-            raise DatabaseError("role must be member, coordinator, or admin")
+        if role is not None and role not in PROJECT_ROLES:
+            raise DatabaseError("role must be member, reviewer, coordinator, or admin")
         conn = self.connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -1318,8 +1355,15 @@ class Database:
                 raise DatabaseError("project not found")
             if user is None or not user["active"]:
                 raise DatabaseError("active user not found")
+            if role is None:
+                # The default must never silently lift a reviewer restriction.
+                restricted = conn.execute(
+                    "SELECT 1 FROM project_reviewers WHERE project_id = ? AND user_id = ?",
+                    (project["id"], user["id"]),
+                ).fetchone()
+                role = "reviewer" if restricted else "member"
             now = self.now()
-            stored_role = "member" if role == "coordinator" else role
+            stored_role = "admin" if role == "admin" else "member"
             conn.execute(
                 """
                 INSERT INTO project_members(project_id, user_id, role, created_at)
@@ -1340,6 +1384,19 @@ class Database:
             else:
                 conn.execute(
                     "DELETE FROM project_coordinators WHERE project_id = ? AND user_id = ?",
+                    (project["id"], user["id"]),
+                )
+            if role == "reviewer":
+                conn.execute(
+                    """
+                    INSERT INTO project_reviewers(project_id, user_id) VALUES (?, ?)
+                    ON CONFLICT(project_id, user_id) DO NOTHING
+                    """,
+                    (project["id"], user["id"]),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM project_reviewers WHERE project_id = ? AND user_id = ?",
                     (project["id"], user["id"]),
                 )
             self._audit(
