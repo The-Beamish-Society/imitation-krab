@@ -34,11 +34,15 @@ binds the container namespace while the supplied Compose deployment publishes
 the API only on host loopback. An operator may separately allow exact named
 hosts on one private Docker network; both server and client must opt in.
 
-## Unreleased
+## Release 0.8.4
 
-The local administrator can assign the `reviewer` role to limit a project
-member's view of messages. Schema 11 preserves all existing roles. Update
-the server and local admin CLI together before assigning reviewers.
+The local administrator can assign the `reviewer` role to limit project
+activity and review history to messages that user sent or received. Independent
+reviewers need distinct Krab identities. Strict clients should accept
+`reviewer` in project and membership responses.
+
+Schema 11 preserves all existing roles. Back up the database and update the
+server and local admin CLI together before assigning reviewers.
 
 ## Release 0.8.3
 
@@ -383,7 +387,7 @@ This checks only that the daemon responds to the health endpoint. It does not
 establish database readiness, authentication, project access, or overall
 operability; it is not a readiness probe.
 
-On success, JSON contains `{"status":"ok","server_version":"0.8.3"}`,
+On success, JSON contains `{"status":"ok","server_version":"0.8.4"}`,
 as defined by [`schemas/v1/health.schema.json`](schemas/v1/health.schema.json).
 `server_version` is the validated `X-Krab-Version` response header, or `null`
 for legacy servers that omit it. The probe honors `KRAB_SERVER` and `--server`,

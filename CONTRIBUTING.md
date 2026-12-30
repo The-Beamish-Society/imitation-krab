@@ -50,8 +50,7 @@ the repository.
 
 ## Branch roles
 
-A release is a `vX.Y.Z` tag on `main`. The latest one, `v0.8.3`, is the stable
-baseline: deploy a release, not whatever `main` holds between two of them.
+A release is a `vX.Y.Z` tag on `main`. Deploy from a published release.
 
 Branch from `main`, and merge back through a pull request. Admit new work through
 a bounded issue and release decision first.
