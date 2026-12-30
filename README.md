@@ -34,6 +34,20 @@ binds the container namespace while the supplied Compose deployment publishes
 the API only on host loopback. An operator may separately allow exact named
 hosts on one private Docker network; both server and client must opt in.
 
+## Release 0.8.5
+
+- `krab wait` listens through the last fractional second and bounds slow
+  requests by the remaining timeout. Both `--watch` commands flush each batch
+  to pipes before polling again.
+- Repeating `admin project-add-user` without `--role` keeps the user's role
+  in that project. Use an explicit role to change it.
+- The [host backup wrapper](docs/examples/krab-host-backup.sh) checks every
+  marked pair before pruning. Refresh any copy installed on the host.
+  The [restore drill](docs/backup-and-recovery.md#quarterly-isolated-restore-drill)
+  starts the isolated copy before inventory and verifies access with `projects`.
+
+The HTTP API, schema 11 and runtime dependencies are unchanged.
+
 ## Release 0.8.4
 
 The local administrator can assign the `reviewer` role to limit project
@@ -387,7 +401,7 @@ This checks only that the daemon responds to the health endpoint. It does not
 establish database readiness, authentication, project access, or overall
 operability; it is not a readiness probe.
 
-On success, JSON contains `{"status":"ok","server_version":"0.8.4"}`,
+On success, JSON contains `{"status":"ok","server_version":"0.8.5"}`,
 as defined by [`schemas/v1/health.schema.json`](schemas/v1/health.schema.json).
 `server_version` is the validated `X-Krab-Version` response header, or `null`
 for legacy servers that omit it. The probe honors `KRAB_SERVER` and `--server`,
@@ -582,8 +596,9 @@ restriction locally for each existing user in the project, for example
 krab admin project-add-user imitation-krab gate-one --role reviewer
 ```
 
-Omitting `--role` preserves an existing reviewer restriction. Use an explicit
-`--role member` to restore ordinary member access.
+Omitting `--role` gives a new membership the `member` role and preserves any
+existing role in this project. To return a reviewer, coordinator, or admin to
+ordinary member access, specify `--role member`.
 
 The reviewer can send findings to the coordinator. Only a coordinator or
 admin can issue a claim verdict. Sharing a session or linking messages to
@@ -680,7 +695,8 @@ array is absent below the threshold, capped at 100 entries, and accompanied by
 `capacity_warnings_truncated` when present. A warning is metadata on the read;
 it does not create another item or consume a route slot.
 
-`--watch` repeatedly issues bounded 30-second long polls. On connection refusal,
+`--watch` flushes each batch to stdout before starting the next 30-second
+long poll, including when stdout is a pipe. On connection refusal,
 timeout, or another transport failure it retains the current cursor and retries
 after a bounded 1, 2, 4, 8, then 15-second backoff. It reports disconnection and
 recovery on stderr. Authentication, authorization, validation, and rate-limit
@@ -704,9 +720,10 @@ krab wait --project imitation-krab --after 1234 --timeout 28800
 nonempty ordinary inbox envelope, and exits. If its overall timeout expires
 after successful empty polls, it returns the last empty envelope and exits
 successfully. The default timeout is 3,600 seconds and the maximum is 86,400
-seconds. `--timeout 0` performs one immediate read. A transport outage retries
-only within that same deadline and remains an error if no server response is
-obtained. Intermediate empty responses are never printed, so `--json` produces
+seconds. A positive timeout covers requests and retries together, including
+the final fraction of a second. If no poll succeeds, the command reports a
+transport error. `--timeout 0` makes one ordinary request with no server-side
+wait or retry. Intermediate empty responses are never printed, so `--json` produces
 exactly one document. The supplied `--after` cursor is retained throughout;
 the command does not acknowledge, handle, close, or otherwise mutate anything.
 

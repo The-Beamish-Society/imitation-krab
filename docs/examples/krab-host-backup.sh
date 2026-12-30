@@ -227,8 +227,7 @@ prune_complete_pairs() (
     if [ ! -e "$1" ]; then
         exit 0
     fi
-    pair_count=$#
-    while [ "$pair_count" -gt "$KRAB_BACKUP_KEEP" ]; do
+    check_pair() {
         old_marker=$1
         marker_name=${old_marker##*/}
         old_run_id=${marker_name#krab-}
@@ -239,6 +238,14 @@ prune_complete_pairs() (
             printf 'retention stopped at incomplete pair: %s\n' "$old_run_id" >&2
             exit 1
         fi
+    }
+
+    # A broken newer pair must never displace an older recoverable one.
+    for marker in "$@"; do
+        check_pair "$marker"
+    done
+    while [ "$#" -gt "$KRAB_BACKUP_KEEP" ]; do
+        check_pair "$1"
         log "retention deleting pepper artifact $old_pepper"
         rm "$old_pepper"
         log "retention deleting database artifact $old_db"
@@ -246,7 +253,6 @@ prune_complete_pairs() (
         log "retention deleting completion marker $old_marker"
         rm "$old_marker"
         shift
-        pair_count=$((pair_count - 1))
     done
 )
 

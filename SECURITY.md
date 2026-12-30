@@ -107,6 +107,9 @@ queue, and admins retain coordinator capabilities plus administrative
 override. The local administrator can restrict a member's message visibility
 with the `reviewer` role. Only coordinators and admins can issue claim
 verdicts. Identity, membership, and role changes remain unavailable over HTTP.
+The local `admin project-add-user` command defaults to `member` for a new
+membership. Repeating it preserves the current project role unless the
+operator explicitly supplies `--role`.
 
 Reviewer visibility follows the authenticated user ID within the project.
 Sharing a session or claim grants no access to another pair's activity.
@@ -310,7 +313,7 @@ checks limit other users' data, not that user's own blast radius.
 - CLI watch recovery retries transport failures only. Its cursor survives a
   daemon restart while the client process remains alive; restarting the client
   still requires a supplied cursor or the durable project-inbox acknowledgement.
-  It is not a runtime wake-up bridge.
+  A watch flush or a `wait` timeout never acknowledges a delivery.
 - `queue --latest` is a bounded historical view, not an unread marker. It does
   not acknowledge, close, or otherwise mutate the returned items.
 - Ordinary members, coordinators, and admins see titles and routing metadata
@@ -329,6 +332,8 @@ checks limit other users' data, not that user's own blast radius.
   separately protected pepper and an operator-tested paired restore procedure.
   The [host backup runbook](docs/backup-and-recovery.md) keeps scheduling,
   encryption, retention, and deletion in the operator-controlled host layer.
+  The wrapper checks that both files exist for every marked pair before
+  pruning. Only a restore drill verifies that a pair can recover access.
 - The service cannot enforce filesystem work assignments. Its ownership model
   is cooperative outside the database.
 - SQLite files must not be copied live as an ad hoc backup while WAL mode is in

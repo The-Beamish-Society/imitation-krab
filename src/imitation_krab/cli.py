@@ -4,14 +4,17 @@ import argparse
 import http.client
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
 import stat
 import sys
 import tempfile
+import threading
 import time
 import uuid
+from concurrent.futures import Future
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -142,6 +145,7 @@ class JSONArgumentParser(argparse.ArgumentParser):
 
 SERVER_VERSION_RE = re.compile(r"\A[0-9A-Za-z][0-9A-Za-z.+-]{0,63}\Z")
 WATCH_RETRY_SECONDS = (1, 2, 4, 8, 15)
+REQUEST_TIMEOUT_SECONDS = 40
 WAIT_DEFAULT_SECONDS = 60 * 60
 WAIT_MAX_SECONDS = 24 * 60 * 60
 
@@ -231,6 +235,7 @@ class APIClient:
         *,
         payload: dict[str, Any] | None = None,
         query: dict[str, Any] | None = None,
+        timeout: float = REQUEST_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
         target = path
         if query:
@@ -249,7 +254,7 @@ class APIClient:
             headers["Content-Type"] = "application/json"
             request_key = self.idempotency_key or uuid.uuid4().hex
             headers["Idempotency-Key"] = request_key
-        connection = http.client.HTTPConnection(self.host, self.port, timeout=40)
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         try:
             connection.request(method, target, body=body, headers=headers)
             response = connection.getresponse()
@@ -446,7 +451,7 @@ def build_parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
         "--role",
         choices=PROJECT_ROLES,
         help=(
-            "defaults to member, preserving an existing reviewer restriction. "
+            "New memberships default to member. Omit this option to keep an existing role. "
             "Reviewers see only items they sent or received."
         ),
     )
@@ -1123,9 +1128,10 @@ def _run_client(args: argparse.Namespace, client: APIClient) -> int:
                 else client.request("GET", path, query=query)
             )
             _emit(args, result, kind="queue")
-            cursor = result["trusted_metadata"]["next_cursor"]
             if not args.watch:
                 break
+            sys.stdout.flush()
+            cursor = result["trusted_metadata"]["next_cursor"]
     elif command == "inbox":
         cursor = args.after
         first = True
@@ -1145,10 +1151,11 @@ def _run_client(args: argparse.Namespace, client: APIClient) -> int:
                 else client.request("GET", path, query=query)
             )
             _emit(args, result, kind="inbox")
-            cursor = result["trusted_metadata"]["next_cursor"]
-            first = False
             if not args.watch:
                 break
+            sys.stdout.flush()
+            cursor = result["trusted_metadata"]["next_cursor"]
+            first = False
     elif command == "inbox-open":
         query: dict[str, Any] = {
             "after": args.after,
@@ -1236,6 +1243,33 @@ def _watch_request(
         return result
 
 
+def _poll_before(
+    client: APIClient, path: str, query: dict[str, int], deadline: float
+) -> dict[str, Any]:
+    # A socket timeout only bounds individual operations. Bound the whole
+    # read as well, including name resolution, response headers and body.
+    reply: Future[dict[str, Any]] = Future()
+
+    def poll() -> None:
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ServerUnavailable("inbox wait deadline expired")
+            result = client.request(
+                "GET", path, query=query, timeout=min(REQUEST_TIMEOUT_SECONDS, remaining)
+            )
+        except Exception as exc:
+            reply.set_exception(exc)
+        else:
+            reply.set_result(result)
+
+    threading.Thread(target=poll, name="krab-inbox-read", daemon=True).start()
+    try:
+        return reply.result(timeout=max(0.0, deadline - time.monotonic()))
+    except TimeoutError:
+        raise ServerUnavailable("inbox wait deadline expired") from None
+
+
 def _wait_for_inbox(
     client: APIClient,
     *,
@@ -1245,18 +1279,26 @@ def _wait_for_inbox(
     timeout: int,
 ) -> dict[str, Any]:
     path = f"/v1/projects/{_segment(project)}/inbox"
+    if timeout == 0:
+        return client.request("GET", path, query={"after": after, "limit": limit, "wait": 0})
+
     deadline = time.monotonic() + timeout
     failures = 0
-    while True:
-        remaining = max(0.0, deadline - time.monotonic())
-        poll_seconds = min(MAX_LONG_POLL_SECONDS, int(remaining))
+    last_empty = None
+    last_error = ServerUnavailable("inbox wait deadline expired")
+    while (remaining := deadline - time.monotonic()) > 0:
+        # The server takes whole seconds. Leave room for one successful
+        # response first, then let the last poll cover the fractional tail.
+        seconds = math.ceil(remaining) - (1 if last_empty is None else 0)
+        poll_seconds = min(MAX_LONG_POLL_SECONDS, seconds)
         query = {"after": after, "limit": limit, "wait": poll_seconds}
         try:
-            result = client.request("GET", path, query=query)
+            result = _poll_before(client, path, query, deadline)
         except ServerUnavailable as exc:
+            last_error = exc
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise
+                break
             delay = min(
                 float(WATCH_RETRY_SECONDS[min(failures, len(WATCH_RETRY_SECONDS) - 1)]),
                 remaining,
@@ -1267,20 +1309,18 @@ def _wait_for_inbox(
                 f"wait disconnected; retrying in {delay:g}s: {exc}",
             )
             time.sleep(delay)
-            if time.monotonic() >= deadline:
-                raise
             continue
 
         if failures:
             _safe_notice("notice", "wait resumed")
             failures = 0
-        if result.get("events") or timeout == 0 or time.monotonic() >= deadline:
+        if result.get("events"):
             return result
+        last_empty = result
 
-        remaining = deadline - time.monotonic()
-        if remaining < 1:
-            time.sleep(max(0.0, remaining))
-            return result
+    if last_empty is None:
+        raise last_error
+    return last_empty
 
 
 def _scope_path(args: argparse.Namespace) -> str:

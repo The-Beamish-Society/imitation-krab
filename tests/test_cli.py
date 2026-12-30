@@ -426,6 +426,32 @@ class CLIBehaviorTests(unittest.TestCase):
             {"query": {"after": 7, "limit": 50, "wait": 0}},
         )])
 
+    def test_wait_listens_through_the_last_fractional_second(self) -> None:
+        clock = FakeClock()
+        client = Mock()
+        delivery = inbox_payload(events=[event_payload()], next_cursor=12)
+
+        def request(method, path, **kwargs):
+            if client.request.call_count == 1:
+                clock.now += 0.1
+                return inbox_payload()
+            self.assertEqual(kwargs["query"], {"after": 7, "limit": 50, "wait": 1})
+            clock.now = 0.5
+            return delivery
+
+        client.request.side_effect = request
+        output = StringIO()
+        args = parse_args(["wait", "--project", "project-one", "--after", "7", "--timeout", "1"])
+        with (
+            patch("imitation_krab.cli.time.monotonic", side_effect=clock.monotonic),
+            patch("imitation_krab.cli.time.sleep", side_effect=clock.sleep),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(_run_client(args, client), 0)
+        self.assertEqual(json.loads(output.getvalue()), delivery)
+        self.assertEqual(clock.now, 0.5)
+        self.assertEqual(clock.sleeps, [])
+
     def test_wait_uses_the_fractional_deadline_without_spinning(self) -> None:
         clock = FakeClock()
         client = Mock()
@@ -433,7 +459,9 @@ class CLIBehaviorTests(unittest.TestCase):
         def request(method, path, **kwargs):
             if client.request.call_count == 1:
                 clock.now += 0.5
-            return inbox_payload()
+                return inbox_payload(next_cursor=17)
+            clock.now = 1.0
+            raise ServerUnavailable("poll timed out")
 
         client.request.side_effect = request
         output = StringIO()
@@ -448,12 +476,81 @@ class CLIBehaviorTests(unittest.TestCase):
         ):
             self.assertEqual(_run_client(args, client), 0)
 
-        self.assertEqual(clock.sleeps, [0.5])
+        self.assertEqual(clock.sleeps, [])
         self.assertEqual(
             [entry.kwargs["query"]["wait"] for entry in client.request.call_args_list],
-            [1],
+            [0, 1],
         )
-        self.assertEqual(json.loads(output.getvalue()), inbox_payload())
+        self.assertEqual(json.loads(output.getvalue()), inbox_payload(next_cursor=17))
+
+    def test_wait_caps_each_transport_attempt_at_remaining_budget(self) -> None:
+        clock = FakeClock()
+        client = APIClient("http://127.0.0.1:8765", TOKEN)
+        args = parse_args(["wait", "--project", "project-one", "--after", "7", "--timeout", "2"])
+        timeouts = []
+
+        def connect(host, port, *, timeout):
+            timeouts.append(timeout)
+            conn = Mock()
+            if len(timeouts) == 1:
+                clock.now += 0.25
+                conn.request.side_effect = ConnectionRefusedError("offline")
+            else:
+                clock.now += timeout
+                conn.getresponse.side_effect = TimeoutError("stalled")
+            return conn
+
+        with (
+            patch("imitation_krab.cli.http.client.HTTPConnection", side_effect=connect),
+            patch("imitation_krab.cli.time.monotonic", side_effect=clock.monotonic),
+            patch("imitation_krab.cli.time.sleep", side_effect=clock.sleep),
+            redirect_stderr(StringIO()),
+            self.assertRaisesRegex(ServerUnavailable, "stalled"),
+        ):
+            _run_client(args, client)
+        self.assertEqual(timeouts, [2, 0.75])
+        self.assertEqual(clock.now, 2)
+
+    def test_wait_deadline_expires_even_if_the_read_has_not_started(self) -> None:
+        clock = FakeClock()
+        client = Mock()
+        args = parse_args(["wait", "--project", "project-one", "--after", "7", "--timeout", "1"])
+        with (
+            patch("imitation_krab.cli.time.monotonic", side_effect=clock.monotonic),
+            patch("imitation_krab.cli.threading.Thread") as worker,
+        ):
+            # Delay dispatch until after the caller has stopped waiting.
+            worker.return_value.start.side_effect = lambda: clock.sleep(1)
+            with self.assertRaisesRegex(ServerUnavailable, "deadline expired"):
+                _run_client(args, client)
+            worker.call_args.kwargs["target"]()
+        client.request.assert_not_called()
+
+    def test_watch_flushes_each_json_batch_before_next_request(self) -> None:
+        for command, envelope, extra in (
+            ("queue", queue_payload, ["--session", SESSION_ID]),
+            ("inbox", inbox_payload, []),
+        ):
+            with self.subTest(command=command):
+                args = parse_args([command, "--project", "project-one", "--watch", *extra])
+                page = envelope(events=[event_payload()], next_cursor=12)
+                client = Mock()
+                reader, writer = os.pipe()
+                with os.fdopen(reader, "rb") as pipe, os.fdopen(writer, "w") as output:
+                    os.set_blocking(reader, False)
+
+                    def request(method, path, **kwargs):
+                        if client.request.call_count == 1:
+                            return page
+                        self.assertEqual(kwargs["query"]["after"], 12)
+                        line = pipe.readline()
+                        self.assertTrue(line, "watch started another poll before flushing")
+                        self.assertEqual(json.loads(line), page)
+                        raise KeyboardInterrupt
+
+                    client.request.side_effect = request
+                    with redirect_stdout(output), self.assertRaises(KeyboardInterrupt):
+                        _run_client(args, client)
 
     def test_human_item_output_exposes_effective_completion_policy(self) -> None:
         for policy, expected in (
@@ -554,8 +651,8 @@ class CLIBehaviorTests(unittest.TestCase):
             )
         self.assertIn(f"  in-reply-to {request_id}", output.getvalue().splitlines())
 
-    def test_release_version_is_0_8_4(self) -> None:
-        self.assertEqual(__version__, "0.8.4")
+    def test_release_version_is_0_8_5(self) -> None:
+        self.assertEqual(__version__, "0.8.5")
 
     def test_open_inbox_pretty_output_keeps_titles_visibly_untrusted(self) -> None:
         payload = {
@@ -1755,9 +1852,14 @@ class CLIBehaviorTests(unittest.TestCase):
                 projects["projects"][0]["untrusted_text"], {"label": "One"}
             )
 
-            result, output, _ = invoke(
-                "admin", "project-members", "project-one"
-            )
+            for handle, role in (("owner", "admin"), ("dev", "coordinator")):
+                result, output, _ = invoke(
+                    "admin", "project-add-user", "project-one", handle
+                )
+                self.assertEqual(result, 0, output)
+                self.assertEqual(json.loads(output)["role"], role)
+
+            result, output, _ = invoke("admin", "project-members", "project-one")
             self.assertEqual(result, 0)
             members = json.loads(output)
             self.assertEqual(members["trusted_metadata"]["project_key"], "project-one")
