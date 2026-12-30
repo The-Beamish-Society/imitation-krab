@@ -116,10 +116,11 @@ stale lock, its `.partial` files, and its run-specific staging directories.
 Ordinary deletion is not secure erasure on modern storage; this is why
 plaintext staging belongs on an encrypted volume in the first place.
 
-The retention count applies only to complete pairs. When the count is exceeded,
-the wrapper prints the exact pepper artifact, database artifact, and completion
-marker before deleting them. An incomplete pair stops retention and makes the
-run fail visibly; it is never silently treated as recoverable.
+The wrapper checks every completion marker for both artifacts before deleting
+anything, even when the count is below the retention limit. A missing artifact
+stops pruning and makes the run fail visibly. The newly published pair and all
+older files remain in place. Investigate the reported run ID before retrying.
+When all pairs are present, the wrapper logs each file it removes.
 
 Test the failure path too. A manual invocation with a nonexistent recipient
 file must exit nonzero before touching the live database, print the reason on
@@ -285,38 +286,57 @@ project, or token output directory.
    sqlite3 "$restore_root/krab.db" 'PRAGMA foreign_key_check;'
    ```
 
-5. Inspect local inventory without accessing the live instance:
+5. Choose an unused loopback port for the drill (18765 below). Set
+   `probe_token_file` to the absolute path of a separately held probe or owner
+   token that was active at the time of this snapshot. Use an account with a
+   known project and role. Never add its token to the recovery set.
+
+   Start the isolated copy first. Startup migrates older schemas before the
+   read-only inventory commands can inspect them. The subshell waits for this
+   daemon's own startup log, checks liveness and inventory, then makes an
+   authenticated read. It stops the drill daemon on exit, including failure.
 
    ```console
-   krab --json --db "$restore_root/krab.db" \
-     --pepper-file "$restore_root/pepper.key" admin user-list
-   krab --json --db "$restore_root/krab.db" \
-     --pepper-file "$restore_root/pepper.key" admin project-list
+   (
+     set -eu
+     : "${restore_root:?set the isolated restore directory}"
+     : "${probe_token_file:?set the path to the probe token file}"
+     export KRAB_DB="$restore_root/krab.db"
+     export KRAB_PEPPER_FILE="$restore_root/pepper.key"
+     port=18765
+     server="http://127.0.0.1:$port"
+     log="$restore_root/server.log"
+     : >"$log"
+     krab serve --host 127.0.0.1 --port "$port" --verbose >"$log" 2>&1 &
+     restore_pid=$!
+     cleanup() {
+       kill "$restore_pid" 2>/dev/null || true
+       wait "$restore_pid" 2>/dev/null || true
+     }
+     trap cleanup EXIT
+     trap 'exit 1' HUP INT TERM
+     tries=0
+     until grep -Fq "listening on $server" "$log"; do
+       if ! kill -0 "$restore_pid" 2>/dev/null || [ "$tries" -ge 60 ]; then
+         echo "Restore daemon did not start. Inspect $log" >&2
+         exit 1
+       fi
+       tries=$((tries + 1))
+       sleep 1
+     done
+     krab --server "$server" health
+     krab --json admin user-list
+     krab --json admin project-list
+     krab --json --server "$server" --token-file "$probe_token_file" projects
+   )
    ```
 
-6. Start the recovered copy on a distinct loopback port. This may migrate the
-   isolated copy if the test CLI is newer; it cannot change the encrypted
-   source artifact.
+6. Require a successful exit. Check the restored inventory and confirm the
+   expected project and role in the final `projects` output. Only that last
+   call exercises authentication against the recovered database and pepper.
+   A successful health response alone proves liveness.
 
-   ```console
-   KRAB_DB="$restore_root/krab.db" \
-   KRAB_PEPPER_FILE="$restore_root/pepper.key" \
-     krab serve --host 127.0.0.1 --port 18765 \
-     >"$restore_root/server.log" 2>&1 &
-   restore_pid=$!
-   krab --server http://127.0.0.1:18765 health
-   krab --json --server http://127.0.0.1:18765 \
-     --token-file /separately/protected/known-token whoami
-   kill "$restore_pid"
-   wait "$restore_pid" || true
-   ```
-
-   The `whoami` call is the credential-compatibility proof: a structurally valid
-   database with the wrong pepper cannot authenticate the retained token. Keep
-   one operator-approved probe or owner token separately from both backup
-   locations for this drill; never add it to the recovery set.
-
-7. Record the run ID, Krab version, integrity results, authenticated handle,
+7. Record the run ID, Krab version, integrity results, probe account and project,
    test date, and operator. Remove the decrypted directory after the drill and
    log that deletion.
 

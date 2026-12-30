@@ -19,13 +19,33 @@ not silently override a newer decision recorded here.
 
 | Lane | State | Purpose | Remaining release work |
 | --- | --- | --- | --- |
-| `v0.8.4` | Reviewer isolation merged in [#40](https://github.com/The-Beamish-Society/imitation-krab/pull/40) | Restrict reviewer activity and review history by identity, preserving existing roles in schema 11 | Verify the published wheel, back up schema 10, then upgrade the server and CLI together |
+| [`v0.8.5`](https://github.com/The-Beamish-Society/imitation-krab/milestone/6) | In development | Correct retention, restore, wait, watch and role handling on schema 11 | Verify the patch, land through a PR, then publish and deploy |
+| `v0.8.4` | Published and deployed | Restrict reviewer activity and review history by identity, preserving existing roles in schema 11 | Synchronize the landed commit and tag to GitLab |
 | `v0.8.3` | Published and deployed | Opt-in sibling-container access and an official wheel release asset, schema 10 | Synchronize the landed commit, branch, and tag to GitLab |
 
 The 0.8.3 deployment used merge commit
 `19eae8ba451e42a898d9ececbe1c1826390989a8`. GitHub release `v0.8.3` contains
 the verified universal wheel and `SHA256SUMS`; the required Python 3.11 and
 3.14 checks pass.
+
+## 0.8.5 maintenance scope
+
+The starting point is the deployed `v0.8.4` release at `662c19d7`.
+The patch keeps schema 11 and the existing HTTP contract.
+
+- [#42](https://github.com/The-Beamish-Society/imitation-krab/issues/42)
+  Check all marked backup pairs before pruning. Refresh installed copies of
+  the host wrapper separately from the daemon.
+- [#43](https://github.com/The-Beamish-Society/imitation-krab/issues/43)
+  Enforce the foreground wait deadline and flush both watch streams.
+- [#44](https://github.com/The-Beamish-Society/imitation-krab/issues/44)
+  Preserve the existing project role when the operator omits `--role`.
+- [#45](https://github.com/The-Beamish-Society/imitation-krab/issues/45)
+  Start the isolated restore before checking inventory and authenticated access.
+
+Track transient disk space during the legacy schema 6 table rebuild separately
+in [#46](https://github.com/The-Beamish-Society/imitation-krab/issues/46).
+Upgrading from 0.8.4 skips that rebuild.
 
 ## Landed guardrails retained from retired roadmaps
 

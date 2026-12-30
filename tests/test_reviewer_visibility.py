@@ -153,6 +153,31 @@ class ReviewerVisibilityTests(ServiceFixture):
             self.service.get_project_activity(gate, "project-one")["events"], []
         )
 
+    def test_readdition_keeps_each_projects_role_until_explicitly_changed(self):
+        self.db.add_project_member("project-two", "bob", "coordinator")
+        for role in ("admin", "coordinator", "reviewer", "member"):
+            with self.subTest(role=role):
+                self.db.add_project_member("project-one", "bob", role)
+                added = self.db.add_project_member("project-one", "bob", None)
+                self.assertEqual(added["role"], role)
+                roles = {
+                    p["trusted_metadata"]["project_key"]: p["trusted_metadata"]["role"]
+                    for p in self.service.list_projects(self.bob)["projects"]
+                }
+                self.assertEqual(roles, {"project-one": role, "project-two": "coordinator"})
+                with closing(self.db.connect_read_only()) as conn:
+                    last = conn.execute(
+                        "SELECT details_json FROM audit_log WHERE action = 'project.member_set' "
+                        "ORDER BY seq DESC LIMIT 1"
+                    ).fetchone()
+                self.assertEqual(json.loads(last["details_json"])["role"], role)
+
+        changed = self.db.add_project_member("project-two", "bob", "member")
+        self.assertEqual(changed["role"], "member")
+        self.assertEqual(
+            self.db.add_project_member("project-two", "bob", None)["role"], "member"
+        )
+
     def test_audit_records_the_effective_role_on_assignment_and_readdition(self):
         project = self.service.list_projects(self.bob)["projects"][0][
             "trusted_metadata"

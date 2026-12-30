@@ -1356,12 +1356,11 @@ class Database:
             if user is None or not user["active"]:
                 raise DatabaseError("active user not found")
             if role is None:
-                # The default must never silently lift a reviewer restriction.
-                restricted = conn.execute(
-                    "SELECT 1 FROM project_reviewers WHERE project_id = ? AND user_id = ?",
+                existing = conn.execute(
+                    "SELECT role FROM project_member_roles WHERE project_id = ? AND user_id = ?",
                     (project["id"], user["id"]),
                 ).fetchone()
-                role = "reviewer" if restricted else "member"
+                role = existing["role"] if existing is not None else "member"
             now = self.now()
             stored_role = "admin" if role == "admin" else "member"
             conn.execute(

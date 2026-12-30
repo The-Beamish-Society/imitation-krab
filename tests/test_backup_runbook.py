@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from imitation_krab.cli import build_parser
 
 
 class BackupRunbookTests(unittest.TestCase):
@@ -136,14 +140,32 @@ cp "$input" "$output"
         )
         return environment
 
-    def test_reference_wrapper_publishes_one_encrypted_pair(self) -> None:
-        completed = subprocess.run(
+    def _run_wrapper(self, **overrides: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             ["/bin/sh", str(self.script)],
             check=False,
             capture_output=True,
             text=True,
-            env=self._environment(),
+            env={**self._environment(), **overrides},
+            timeout=15,
         )
+
+    def test_restore_drill_uses_supported_commands_after_startup(self) -> None:
+        guide = self.script.parents[1] / "backup-and-recovery.md"
+        drill = guide.read_text(encoding="utf-8").split("## Quarterly isolated restore drill")[1]
+        parser = build_parser()
+        commands = []
+        for block in re.findall(r"```console\n(.*?)```", drill, re.DOTALL):
+            for line in block.replace("\\\n", " ").splitlines():
+                if not line.strip().startswith("krab "):
+                    continue
+                argv = shlex.split(line.split(">")[0].replace("$port", "18765"))
+                args = parser.parse_args(argv[1:])
+                commands.append(getattr(args, "admin_command", args.command))
+        self.assertEqual(commands, ["serve", "health", "user-list", "project-list", "projects"])
+
+    def test_reference_wrapper_publishes_one_encrypted_pair(self) -> None:
+        completed = self._run_wrapper()
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         database_files = list(self.database_backups.glob("krab-*.db.age"))
@@ -165,15 +187,7 @@ cp "$input" "$output"
         self.assertFalse(list(self.pepper_backups.glob(".krab-staging-*")))
 
     def test_reference_wrapper_reports_failure_and_removes_plaintext(self) -> None:
-        environment = self._environment()
-        environment["FAKE_AGE_FAIL"] = "1"
-        completed = subprocess.run(
-            ["/bin/sh", str(self.script)],
-            check=False,
-            capture_output=True,
-            text=True,
-            env=environment,
-        )
+        completed = self._run_wrapper(FAKE_AGE_FAIL="1")
 
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("FAILED run", completed.stderr)
@@ -184,6 +198,40 @@ cp "$input" "$output"
         self.assertFalse(list(self.database_backups.glob(".krab-staging-*")))
         self.assertFalse(list(self.pepper_backups.glob(".krab-staging-*")))
 
+    def test_retention_checks_newer_pairs_before_deleting_an_older_pair(self) -> None:
+        for missing in ("db", "pepper"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                db = Path(tmp) / "database"
+                pepper = Path(tmp) / "pepper"
+                db.mkdir()
+                pepper.mkdir()
+                for name in ("krab-20000101T000000Z-1", "krab-20000102T000000Z-2"):
+                    (db / f"{name}.complete").touch()
+                    (db / f"{name}.db.age").touch()
+                    (pepper / f"{name}.pepper.age").touch()
+                newer = "krab-20000102T000000Z-2"
+                directory = db if missing == "db" else pepper
+                (directory / f"{newer}.{missing}.age").unlink()
+                prior = {*db.iterdir(), *pepper.iterdir()}
+                completed = self._run_wrapper(
+                    KRAB_DB_BACKUP_DIR=str(db), KRAB_PEPPER_BACKUP_DIR=str(pepper),
+                    KRAB_BACKUP_KEEP="2",
+                )
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn("incomplete pair: 20000102T000000Z-2", completed.stderr)
+                self.assertNotIn("retention deleting", completed.stdout)
+                self.assertTrue(all(path.is_file() for path in prior))
+                self.assertEqual(len(list(db.glob("*.complete"))), 3)
+
+    def test_incomplete_pair_is_reported_even_within_retention_limit(self) -> None:
+        marker = self.database_backups / "krab-20000101T000000Z-1.complete"
+        marker.touch()
+        completed = self._run_wrapper(KRAB_BACKUP_KEEP="5")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("incomplete pair", completed.stderr)
+        self.assertTrue(marker.exists())
+        self.assertFalse((self.database_backups / ".krab-backup.lock").exists())
+
     def test_reference_wrapper_logs_and_prunes_only_complete_pairs(self) -> None:
         old_run_id = "20000101T000000Z-1"
         old_database = self.database_backups / f"krab-{old_run_id}.db.age"
@@ -192,16 +240,7 @@ cp "$input" "$output"
         old_database.write_bytes(b"old database")
         old_pepper.write_bytes(b"old pepper")
         old_marker.write_text(f"run_id={old_run_id}\n", encoding="utf-8")
-        environment = self._environment()
-        environment["KRAB_BACKUP_KEEP"] = "1"
-
-        completed = subprocess.run(
-            ["/bin/sh", str(self.script)],
-            check=False,
-            capture_output=True,
-            text=True,
-            env=environment,
-        )
+        completed = self._run_wrapper(KRAB_BACKUP_KEEP="1")
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertFalse(old_database.exists())
