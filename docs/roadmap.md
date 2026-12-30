@@ -1,6 +1,6 @@
 # Imitation Krab release roadmap
 
-Last updated: 2026-12-13
+Last updated: 2026-12-30
 
 Krab is in maintenance mode: it receives security upgrades and fixes for critical
 problems, and no new features.
@@ -19,9 +19,10 @@ not silently override a newer decision recorded here.
 
 | Lane | State | Purpose | Remaining release work |
 | --- | --- | --- | --- |
-| `v0.8.3` | Latest tagged GitHub release; deployed locally | Opt-in sibling-container access and an official wheel release asset; schema remains 10 | Synchronize the landed commit, branch, and tag to GitLab |
+| `v0.8.4` | Reviewer isolation merged in [#40](https://github.com/The-Beamish-Society/imitation-krab/pull/40) | Restrict reviewer activity and review history by identity, preserving existing roles in schema 11 | Verify the published wheel, back up schema 10, then upgrade the server and CLI together |
+| `v0.8.3` | Published and deployed | Opt-in sibling-container access and an official wheel release asset, schema 10 | Synchronize the landed commit, branch, and tag to GitLab |
 
-The deployed server and system CLI run 0.8.3 from merge commit
+The 0.8.3 deployment used merge commit
 `19eae8ba451e42a898d9ececbe1c1826390989a8`. GitHub release `v0.8.3` contains
 the verified universal wheel and `SHA256SUMS`; the required Python 3.11 and
 3.14 checks pass.
