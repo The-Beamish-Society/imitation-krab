@@ -647,6 +647,37 @@ class HTTPAPITests(unittest.TestCase):
         self.assertEqual(status, 400, invalid)
         self.assertEqual(invalid["error"]["code"], "invalid_query")
 
+    def test_activity_scopes_reviewer_before_pagination_without_client_filters(self) -> None:
+        self.db.add_project_member("project-one", "bob", "reviewer")
+        base = "/v1/projects/project-one"
+        status, session, _ = self.request(
+            "POST", f"{base}/sessions", self.alice_token,
+            {"label": "Review", "participants": ["bob", "primary-dev"]},
+            key="http-reviewer-session",
+        )
+        self.assertEqual(status, 201, session)
+        items = f"{base}/sessions/{session['trusted_metadata']['session_id']}/items"
+        for recipient in ("primary-dev", "bob"):
+            status, item, _ = self.request(
+                "POST", items, self.alice_token,
+                {"to": recipient, "title": f"Verdict for {recipient}", "body": "Private"},
+                key=f"http-reviewer-{recipient}",
+            )
+            self.assertEqual(status, 201, item)
+        status, page, _ = self.request(
+            "GET", f"{base}/activity?limit=1", self.bob_token
+        )
+        self.assertEqual(status, 200, page)
+        self.assertEqual(
+            [e["untrusted_text"] for e in page["events"]], [{"title": "Verdict for bob"}]
+        )
+        self.assertEqual(
+            page["trusted_metadata"]["next_cursor"], item["trusted_metadata"]["event_seq"]
+        )
+        self.assertNotIn("primary-dev", json.dumps(page))
+        status, _, _ = self.request("GET", f"{base}/activity?role=member", self.bob_token)
+        self.assertEqual(status, 400)
+
     def test_project_activity_route_is_shared_but_never_discloses_private_text(self) -> None:
         issue_path = "/v1/projects/project-one/issues"
         status, claim, _ = self.request(

@@ -37,7 +37,7 @@
               "user_id": {"type": "string", "pattern": "^usr_[0-9a-f]{32}$"},
               "handle": {"type": "string"},
               "active": {"type": "boolean"},
-              "role": {"enum": ["member", "coordinator", "admin"]},
+              "role": {"enum": ["member", "reviewer", "coordinator", "admin"]},
               "token_version": {"type": "integer", "minimum": 1},
               "member_since": {"type": "string", "format": "date-time"}
             }

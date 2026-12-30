@@ -392,20 +392,24 @@ class V081ServiceTests(unittest.TestCase):
 
 class V081MigrationTests(unittest.TestCase):
     def test_schema_ten_adds_the_open_inbox_index_and_query_plan_uses_it(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, 10)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             db = Database(root / "krab.db", root / "pepper.key")
             db.initialize()
             with closing(db.connect()) as conn:
+                conn.execute("DROP VIEW project_member_roles")
+                conn.execute("DROP TABLE project_reviewers")
                 conn.execute("DROP INDEX idx_items_open_inbox")
                 conn.execute("UPDATE schema_meta SET version = 9")
 
             db.initialize()
-            with closing(db.connect()) as conn:
+            # A regular db.connect() would finish a partial migration on this read.
+            with closing(sqlite3.connect(db.path)) as conn:
+                conn.row_factory = sqlite3.Row
                 self.assertEqual(
-                    conn.execute("SELECT version FROM schema_meta").fetchone()[0], 10
+                    conn.execute("SELECT version FROM schema_meta").fetchone()[0], SCHEMA_VERSION
                 )
+                self.assertEqual(conn.execute("SELECT * FROM project_member_roles").fetchall(), [])
                 self.assertIsNotNone(
                     conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type = 'index' "

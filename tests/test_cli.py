@@ -1769,6 +1769,25 @@ class CLIBehaviorTests(unittest.TestCase):
                 {"dev": "coordinator", "owner": "admin"},
             )
 
+            result, output, _ = invoke(
+                "admin", "project-add-user", "project-one", "dev", "--role", "reviewer"
+            )
+            self.assertEqual(result, 0, output)
+            self.assertEqual(json.loads(output)["role"], "reviewer")
+            result, output, _ = invoke("admin", "project-add-user", "project-one", "dev")
+            self.assertEqual(result, 0, output)
+            self.assertEqual(json.loads(output)["role"], "reviewer")
+            result, output, _ = invoke(
+                "admin", "project-add-user", "project-one", "dev", "--role", "unknown"
+            )
+            self.assertEqual(result, 2, output)
+            self.assertEqual(json.loads(output)["error"]["code"], "client_usage_error")
+            result, output, _ = invoke("admin", "project-members", "project-one")
+            self.assertEqual(result, 0, output)
+            self.assertEqual(
+                json.loads(output)["members"][0]["trusted_metadata"]["role"], "reviewer"
+            )
+
             def all_keys(value: object) -> set[str]:
                 if isinstance(value, dict):
                     return set(value) | set().union(

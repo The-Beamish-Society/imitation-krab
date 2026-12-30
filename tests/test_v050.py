@@ -434,6 +434,18 @@ class V050MigrationTests(unittest.TestCase):
                 conn.executescript("""
                     CREATE TABLE schema_meta (version INTEGER NOT NULL);
                     INSERT INTO schema_meta(version) VALUES (5);
+                    CREATE TABLE project_members (
+                        project_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY (project_id, user_id)
+                    );
+                    CREATE TABLE project_coordinators (
+                        project_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        PRIMARY KEY (project_id, user_id)
+                    );
                     CREATE TABLE events (
                         seq INTEGER PRIMARY KEY AUTOINCREMENT,
                         project_id TEXT NOT NULL
@@ -490,6 +502,11 @@ class V050MigrationTests(unittest.TestCase):
                     );
                     INSERT INTO project_members VALUES (
                         'prj_legacy', 'usr_worker', 'member', '2026-01-01T00:00:00Z'
+                    );
+                    CREATE TABLE project_coordinators (
+                        project_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        PRIMARY KEY (project_id, user_id)
                     );
                     CREATE TABLE work_claims (
                         id TEXT PRIMARY KEY,
