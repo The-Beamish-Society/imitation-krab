@@ -255,6 +255,40 @@ Cron may invoke the same wrapper with an absolute environment file and redirect
 both streams, but it does not catch up a missed run by itself. Do not duplicate
 the backup logic in a crontab, and do not put private age identities there.
 
+## Legacy upgrade space
+
+Upgrades from schema 6 or earlier rebuild the items table. Krab copies up to
+eight items at a time and releases their old pages for reuse, all in one
+transaction. The main database keeps its 256 MiB limit. The new indexes and
+larger rows still need room, and SQLite can use additional disk space for
+its write-ahead log and temporary files.
+
+Before upgrading, keep a verified backup pair and run the isolated restore
+drill below with the intended Krab version. On the decrypted copy, record
+these values before startup and again after the drill daemon stops. Keep
+the directory writable so SQLite can create its journal side files.
+
+```console
+test -f "${restore_root:?set the isolated restore directory}/krab.db" &&
+  sqlite3 "$restore_root/krab.db" '
+    PRAGMA query_only = ON;
+    SELECT version FROM schema_meta;
+    PRAGMA page_size;
+    PRAGMA page_count;
+    PRAGMA freelist_count;'
+```
+
+The results are the schema version, bytes per page, allocated pages and
+reusable pages, in order. Require schema 11 after startup, clean SQLite
+checks and the expected authenticated project access. File size alone
+cannot predict whether a migration fits.
+
+If SQLite reports `database or disk is full`, stop the rollout. Check free
+space on the database and temporary filesystems. Retry on a fresh copy after
+resolving any disk shortage. If the failure persists, retain the original
+database, pepper and matching Krab version. Report the four measurements
+and the error without attaching private data. Keep the page limit intact.
+
 ## Quarterly isolated restore drill
 
 Run this drill periodically and after changing Docker, age, storage, or Krab
