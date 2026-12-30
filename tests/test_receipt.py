@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from unittest.mock import patch
 
 from test_service import ServiceFixture
 from imitation_krab.db import DatabaseError, SCHEMA_VERSION
 from imitation_krab.service import ServiceError
+
+LARGE_BODY = ("x" * 1023 + "\n") * 16
 
 
 class ReceiptTests(ServiceFixture):
@@ -28,7 +31,7 @@ class ReceiptTests(ServiceFixture):
         )
 
     def snapshot(self):
-        with self.db.connect(initialize=False) as conn:
+        with closing(self.db.connect(initialize=False)) as conn:
             return {table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]
                     for table in ("items", "events", "deliveries", "idempotency_keys",
                                   "work_claims", "work_claim_review_requests")}
@@ -205,6 +208,73 @@ class ReceiptTests(ServiceFixture):
                 with self.assertRaises(sqlite3.IntegrityError):
                     conn.execute(statement)
         self.receipt(key="post-migration-receipt")
+
+    def test_v6_upgrade_reuses_pages_under_the_normal_connection_limit(self):
+        # Enough large items that a second complete table cannot fit.
+        for index in range(48):
+            self.create_item(key=f"large-item-{index:04d}", body=LARGE_BODY)
+        self.legacy_v6()
+        with closing(self.db.connect(initialize=False)) as conn:
+            conn.execute("""
+                CREATE TRIGGER preserve_items BEFORE DELETE ON items
+                BEGIN SELECT RAISE(ABORT, 'unexpected item deletion'); END
+            """)
+            conn.execute("VACUUM")
+            old_columns = [row["name"] for row in conn.execute("PRAGMA table_info(items)")]
+            page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+            pages = conn.execute("PRAGMA page_count").fetchone()[0]
+            self.assertEqual(conn.execute("PRAGMA freelist_count").fetchone()[0], 0)
+        before = self.snapshot()
+        limit = pages * page_size + 320 * 1024
+        with (
+            patch("imitation_krab.db.MAX_DATABASE_BYTES", limit),
+            closing(self.db.connect()) as conn,
+        ):
+            max_pages = limit // page_size
+            self.assertEqual(conn.execute("PRAGMA max_page_count").fetchone()[0], max_pages)
+            self.assertLessEqual(conn.execute("PRAGMA page_count").fetchone()[0], max_pages)
+            self.assertEqual(
+                conn.execute("SELECT version FROM schema_meta").fetchone()[0], SCHEMA_VERSION
+            )
+            self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+            items = conn.execute("SELECT * FROM items ORDER BY rowid").fetchall()
+            self.assertEqual(len(items), len(before["items"]))
+            for item, old in zip(items, before["items"], strict=True):
+                self.assertEqual(item["completion_policy"], "workflow")
+                self.assertEqual(tuple(item[name] for name in old_columns), old)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "unexpected item deletion"):
+                conn.execute("DELETE FROM items")
+        after = self.snapshot()
+        for table in before.keys() - {"items"}:
+            self.assertEqual(after[table], before[table])
+
+    def test_v6_upgrade_rolls_back_when_a_later_batch_cannot_fit(self):
+        for index in range(24):
+            body = "small" if index < 8 else LARGE_BODY
+            self.create_item(key=f"rollback-item-{index:04d}", body=body)
+        self.legacy_v6()
+        before = self.snapshot()
+        with closing(self.db.connect(initialize=False)) as conn:
+            conn.execute("VACUUM")
+            schema = "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+            original = conn.execute(schema).fetchall()
+            pages = conn.execute("PRAGMA page_count").fetchone()[0]
+            page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+            conn.execute(f"PRAGMA max_page_count = {pages + 32 * 1024 // page_size}")
+            initial_changes = conn.total_changes
+            with self.assertRaises(sqlite3.OperationalError) as raised:
+                self.db._migrate_schema(conn)
+            self.assertEqual(raised.exception.sqlite_errorcode, sqlite3.SQLITE_FULL)
+            # SQLite counts completed statements even if their transaction rolls back.
+            self.assertGreater(conn.total_changes, initial_changes)
+            self.assertFalse(conn.in_transaction)
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT version FROM schema_meta").fetchone()[0], 6)
+            self.assertEqual(conn.execute(schema).fetchall(), original)
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(before, self.snapshot())
+        self.db.prepare_existing()
 
     def test_foreign_key_failure_rolls_back_and_restores_enforcement(self):
         self.legacy_v6()

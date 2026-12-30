@@ -1118,8 +1118,11 @@ The per-creator/recipient/session route bound remains 100 open items, shared by
 both policies. A creator's `queue_limit` error includes only
 `details: {"limit":100,"open_items":100}`; handling frees a route slot.
 
-Schema 7 introduced completion policy by rebuilding the items table
-transactionally. Schema 8 adds the nullable reply link in place. Both
+Schema 7 introduced completion policy. Upgrades from schema 6 or earlier
+rebuild the items table in small batches inside one transaction so SQLite
+can reuse pages under the 256 MiB limit. [Rehearse the upgrade on a
+snapshot](docs/backup-and-recovery.md#legacy-upgrade-space) before changing
+the live instance. Schema 8 adds the nullable reply link in place. Both
 migrations preserve IDs, versions, claim links, indexes, triggers, history, and
 deliveries. Schema 9 rebuilds the claim table to add `held` while preserving
 IDs, assignees, versions, review rounds, message links, indexes, and triggers.

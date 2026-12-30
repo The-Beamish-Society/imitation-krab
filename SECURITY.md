@@ -322,10 +322,10 @@ checks limit other users' data, not that user's own blast radius.
   claim state. The restriction protects other people's message threads.
 - Acknowledgement means only that a client explicitly advanced its Krab cursor;
   it does not prove that an agent understood, accepted, or completed the work.
-- There is no automatic retention or archive operation. The 256 MiB database
-  ceiling prevents host-disk exhaustion, but a malicious or long-running user
-  can still consume that allowance and deny future writes until an operator
-  intervenes.
+- The 256 MiB limit applies to the main SQLite database during both normal
+  writes and migrations. Budget separate disk space for the write-ahead log,
+  temporary files and backups. Krab does not automatically prune or archive
+  messages. A full database can block writes until an operator intervenes.
 - Backup-volume retention is operator-managed, and exported snapshots contain
   plaintext message data. A snapshot is checked for SQLite structural and
   foreign-key integrity, but authentication recovery also requires the matching

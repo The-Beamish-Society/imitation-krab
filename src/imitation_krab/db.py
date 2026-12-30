@@ -821,7 +821,7 @@ class Database:
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'"
         ).fetchone()["sql"]
         dependents = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE tbl_name = 'items' "
+            "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = 'items' "
             "AND type IN ('index', 'trigger') AND sql IS NOT NULL"
         ).fetchall()
         rebuilt = re.sub(
@@ -842,9 +842,29 @@ class Database:
                 "AND status IN ('open.pending', 'closed.handled')))"
             )
         closing = rebuilt.rfind(")")
+        # Free secondary index pages and avoid firing triggers on the old
+        # table. Its indexes and triggers are restored after the swap.
+        for dependent in dependents:
+            kind = "INDEX" if dependent["type"] == "index" else "TRIGGER"
+            name = dependent["name"].replace('"', '""')
+            conn.execute(f'DROP {kind} "{name}"')
         conn.execute(rebuilt[:closing] + policy + rebuilt[closing:])
         names = ", ".join('"' + name.replace('"', '""') + '"' for name in columns)
-        conn.execute(f"INSERT INTO items_v7 ({names}) SELECT {names} FROM items")
+        # All legacy items tables have a rowid. Moving eight rows at a time
+        # limits duplicate body data to 128 KiB and lets SQLite reuse freed
+        # pages without committing a partial migration or raising the cap.
+        while True:
+            batch_end = conn.execute(
+                "SELECT max(n) FROM (SELECT rowid AS n FROM items ORDER BY rowid LIMIT 8)"
+            ).fetchone()[0]
+            if batch_end is None:
+                break
+            conn.execute(
+                f"INSERT INTO items_v7 (rowid, {names}) "
+                f"SELECT rowid, {names} FROM items WHERE rowid <= ? ORDER BY rowid",
+                (batch_end,),
+            )
+            conn.execute("DELETE FROM items WHERE rowid <= ?", (batch_end,))
         conn.execute("DROP TABLE items")
         conn.execute("ALTER TABLE items_v7 RENAME TO items")
         for dependent in dependents:
